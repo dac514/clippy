@@ -1,11 +1,11 @@
 --[[
   Puts a plan into the song, and takes it back.
 
-  The ownership rule: Flat Top inserts and edits only its own devices, which
+  The ownership rule: Clippy inserts and edits only its own devices, which
   carry `devices.MARK` at the start of their display name. It never changes or
   deletes any other device. A second Apply updates its devices in place.
 
-  Before every Apply the state of Flat Top's devices is recorded. "Take it
+  Before every Apply the state of Clippy's devices is recorded. "Take it
   back" restores that record. It does not depend on Renoise's undo history,
   so it also works after other edits. Apply still names an undo step, so
   Ctrl+Z works where Renoise records it.
@@ -22,7 +22,7 @@ local M = {}
 ---@field active boolean
 
 ---@class ApplyRecord
----@field tracks table<integer, DeviceRecord[]> Flat Top's devices per track index, before the Apply.
+---@field tracks table<integer, DeviceRecord[]> Clippy's devices per track index, before the Apply.
 ---@field track_count integer
 
 ---@type ApplyRecord[]
@@ -34,7 +34,7 @@ function M.reset()
   M.history = {}
 end
 
----Index of the first of Flat Top's devices on a track, and all of them.
+---Index of the first of Clippy's devices on a track, and all of them.
 ---@param track renoise.Track
 ---@return { index: integer, device: renoise.AudioDevice }[]
 function M.owned(track)
@@ -48,7 +48,7 @@ function M.owned(track)
   return out
 end
 
----Where a new device goes when the track holds none of Flat Top's devices:
+---Where a new device goes when the track holds none of Clippy's devices:
 ---at the end of the chain, but before send devices at the end, because a send
 ---can mute everything after it.
 ---@param track renoise.Track
@@ -128,7 +128,7 @@ end
 ---@field inserted integer
 ---@field updated integer
 ---@field removed integer
----@field tracks integer Tracks that now hold devices of Flat Top.
+---@field tracks integer Tracks that now hold devices of Clippy.
 ---@field dropped integer Moves that did not fit into an EQ.
 ---@field corrected integer Parameters whose curve differed from the expected one.
 
@@ -137,7 +137,7 @@ end
 ---@param plan Plan
 ---@return ApplyReport
 function M.apply(song, plan)
-  song:describe_undo "Flat Top: Apply"
+  song:describe_undo "Clippy: Apply"
   ---@type ApplyRecord
   local record = { tracks = {}, track_count = #song.tracks }
   ---@type ApplyReport
@@ -208,7 +208,7 @@ function M.apply(song, plan)
   return report
 end
 
----Undo the last Apply: put Flat Top's devices back as they were before it.
+---Undo the last Apply: put Clippy's devices back as they were before it.
 ---@param song renoise.Song
 ---@return boolean done, string? reason
 function M.take_back(song)
@@ -219,7 +219,7 @@ function M.take_back(song)
   if record.track_count ~= #song.tracks then
     return false, "Tracks were added or removed since the last Apply."
   end
-  song:describe_undo "Flat Top: Take It Back"
+  song:describe_undo "Clippy: Take It Back"
   for index, records in pairs(record.tracks) do
     local track = song.tracks[index]
     if track then
@@ -237,11 +237,11 @@ function M.take_back(song)
   return true
 end
 
----Remove every device of Flat Top from the song.
+---Remove every device of Clippy from the song.
 ---@param song renoise.Song
 ---@return integer removed
 function M.remove_all(song)
-  song:describe_undo "Flat Top: Remove All"
+  song:describe_undo "Clippy: Remove All"
   ---@type ApplyRecord
   local record = { tracks = {}, track_count = #song.tracks }
   local removed = 0
@@ -259,7 +259,7 @@ function M.remove_all(song)
   return removed
 end
 
----Number of Flat Top's devices in the song, and how many of them are bypassed.
+---Number of Clippy's devices in the song, and how many of them are bypassed.
 ---@param song renoise.Song
 ---@return integer count, integer bypassed
 function M.count(song)
@@ -275,7 +275,7 @@ function M.count(song)
   return count, bypassed
 end
 
----Bypass or enable all of Flat Top's devices, to compare with and without.
+---Bypass or enable all of Clippy's devices, to compare with and without.
 ---@param song renoise.Song
 ---@param bypassed boolean
 ---@return integer changed

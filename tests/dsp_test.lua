@@ -221,4 +221,12 @@ do
   near(curve[3], 0, 0.05, "curve: nothing acts at 5 kHz")
 end
 
+do -- A track that plays nothing.
+  local nothing = measure.silence()
+  t.eq(nothing.silent, true, "silence: it is silent")
+  t.check(nothing.lufs <= -100, "silence: no loudness")
+  t.check(#nothing.freqs > 50 and #nothing.db == #nothing.freqs, "silence: it has every band")
+  t.eq(measure.has_energy(nothing, 20, 20000, 25), false, "silence: no band has energy")
+end
+
 t.done()

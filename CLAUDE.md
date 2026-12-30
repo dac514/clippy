@@ -5,8 +5,8 @@ command-line tooling to format, type-check, install, reload and inspect it while
 
 ## What you are working on
 
-- The tool is **Flat Top**, a mix and master assistant. It is the single `*.xrnx/` folder in
-  the repo root (`com.dac514.FlatTop.xrnx/`). Everything else is tooling. Read "How Flat Top
+- The tool is **Clippy**, a mix and master assistant. It is the single `*.xrnx/` folder in
+  the repo root (`com.dac514.Clippy.xrnx/`). Everything else is tooling. Read "How Clippy
   works" below before changing it.
 - Lua dialect: **LuaJIT** = Lua 5.1 syntax (`unpack`, `loadstring`, `setfenv`;
   `bit` is built in; no `goto`, no `//`, no integer subtype).
@@ -92,17 +92,18 @@ docs/renoise/                 vendored xrnx guide pages (start/, guide/)
 <Id>.xrnx/main.lua            thin entry: package.path, preferences, APP = require "src.app", APP.start(), dev bridge
 <Id>.xrnx/src/app.lua         App.start/stop, App.reg (menu/key/notifier/timer), App.register_dialog, App.guard, App.defer
 <Id>.xrnx/src/session.lua     the state and every action (listen, apply, check, take back); `APP.session`
-<Id>.xrnx/src/ui.lua          ViewBuilder dialog; returns (vb, root). src/ui/: the mascot and curve canvases
+<Id>.xrnx/src/ui.lua          ViewBuilder dialog; returns (vb, root). src/ui/: the mascot, board and curve canvases
 <Id>.xrnx/src/song_reader.lua, listen.lua, apply.lua   the other modules that touch `renoise.*`
-<Id>.xrnx/src/rules/          pure: gist.lua (the tips as data), master.lua (loudness rules, not in the tips)
+<Id>.xrnx/src/rules/          pure: mix.lua (the mixing rule book as data), master.lua (loudness rules)
 <Id>.xrnx/src/dsp/            pure: wav.lua, fft.lua, measure.lua, biquad.lua, match.lua
-<Id>.xrnx/src/planner.lua, plan.lua, devices.lua, roles.lua, complaints.lua, lines.lua, mascot_shape.lua   pure
+<Id>.xrnx/src/planner.lua, plan.lua, devices.lua, roles.lua   pure: from rules to a plan
+<Id>.xrnx/src/flow.lua, board.lua, lines.lua, mascot_shape.lua, text.lua   pure: what the dialog shows
 tests/helper.lua              test helpers for tests/*_test.lua
 <Id>.xrnx/dev/                dev bridge (bridge.lua, commands.lua, serialize.lua, home_port.lua); never shipped
 <Id>.xrnx/dev/testsong.lua    builds a test song with known faults: `just eval 'return require("dev.testsong").build()'`
 ```
 
-## How Flat Top works
+## How Clippy works
 
 The flow is read, guess roles, listen, plan, show, apply, check. `README.md` has the map of
 modules. These rules hold the design together:
@@ -110,15 +111,27 @@ modules. These rules hold the design together:
 - **One plan format** (`src/plan.lua`). The planner returns plain data. The dialog shows it,
   `devices.lua` turns it into device specs, and `apply.lua` puts them into the song.
 - **Faults are measured, wishes are picked.** A fault move is on when a measurement proves
-  it. A wish move is off until the user ticks it. A complaint switches on the rules that the
-  tips list for that problem. Without measurements the plan holds only filters.
-- **Ownership.** Flat Top inserts and edits only devices whose display name starts with
-  `FT ` (`devices.MARK`). It never touches other devices. A second Apply updates in place.
+  it. A wish move is off until the user picks it. A complaint switches on the rules that the
+  rule book lists for that problem. Without measurements the dialog shows no plan.
+- **A weak guess does not act.** When only the spectrum hints at what a track is, the dialog
+  shows the guess with a question mark, and the track gets the general rules until the user
+  sets its role (`session.role`, `session.guessed`).
+- **Ownership.** Clippy inserts and edits only devices whose display name starts with
+  `Clippy ` (`devices.MARK`). It never touches other devices. A second Apply updates in place.
 - **Take it back** restores the tool's own record of its devices. It must not depend on
   Renoise's undo history.
-- **The tips stay faithful.** `src/rules/gist.lua` holds only what the gist says. Where it
-  gives no number, the comment says that the value is this tool's reading. Rules that are
-  not in the gist go to `src/rules/master.lua`.
+- **The tool stands alone.** Nothing that the user sees names an outside source for the
+  rules. `src/rules/mix.lua` is the mixing rule book and `src/rules/master.lua` holds the
+  loudness rules. Where a rule's number is this tool's own reading, a comment says so.
+- **One thing to do next.** `src/flow.lua` turns the session state into a stage, the three
+  steps of the header, one main action and at most three others. The dialog offers nothing
+  else as a button. New actions go there, with a test.
+- **The plan is a picture.** `src/board.lua` turns the song and the plan into rows of
+  blocks, and `src/ui/board.lua` draws them on one canvas with text views on top. Lists
+  that used to be rows of buttons (problems, wishes) are popups.
+- **A problem has one clear scope.** Problems with the whole mix are picked at the top.
+  Problems with one track and the wishes are picked in that track's own list. There is no
+  free text input: without a language model it understood too little to be worth its place.
 - **Pitched and unpitched.** On drums a narrow spectral peak is a resonance. On anything
   else it is usually a played note, so peak rules use a smoothed spectrum there.
 - **No double cuts.** A group or the master does not repeat a cut that a member gets.
@@ -230,14 +243,20 @@ modules. These rules hold the design together:
   `renoise.app()` observables when a dialog first opens (in `App.show_dialog`).
 
 - Solo works through the mute states and is exclusive. Soloing a track leaves it on with its
-  group and the sends that it feeds, and switches every other track off. Setting
-  `solo_state` on one track changes the derived `solo_state` of others, so read each state
-  just before you change it. Un-soloing unmutes every track, so save and restore
-  `mute_state` yourself. The master has no mute state.
+  group and the sends that it feeds, and switches every other track off. The members of a
+  soloed group read as soloed too, and un-soloing one of them leaves the rest in a new solo
+  state. To clear solo, scan the tracks again after every change until none is soloed
+  (`clear_solo` in `src/listen.lua`). One pass is not enough: it left every track flagged as
+  soloed, the next `solo_state = true` then did nothing, and tracks were measured as the
+  whole mix. Un-soloing unmutes every track, so save and restore `mute_state` yourself. The
+  master has no mute state. After soloing, check that the other tracks are really muted.
 - A soloed track still runs through the devices of its group and of the master. A soloed
   send still carries the tracks that feed it.
-- `Song:render` blocks for about 1.7 seconds before it returns, and its callback runs only
-  on success. Its output is clipped at 0 dBFS even at 32 bit float. `os.tmpname "wav"`
+- Renoise stops its audio device before every render and starts it again after. Its whole
+  window is frozen for about 1.5 seconds each time, and no timer or canvas runs then. A tool
+  cannot animate through it. Render as little as possible: `src/listen.lua` skips tracks
+  that hold no notes in the rendered part (`pattern_track.is_empty`).
+- `Song:render` blocks before it returns, and its callback runs only on success. Its output is clipped at 0 dBFS even at 32 bit float. `os.tmpname "wav"`
   gives a temp path that Renoise cleans up.
 - Changes made from the dev bridge or from a timer were sometimes not recorded in Renoise's
   undo history (`can_undo()` stayed false). The cause was not found. When they were
@@ -247,13 +266,40 @@ modules. These rules hold the design together:
   low shelf and band 10 a high shelf. Digital Filter: type 3 is high-pass, and resonance
   0.125 gives the flat 12 dB per octave response. At 0 it also dulls two octaves above the
   cutoff. `src/devices.lua` has the curves of the other devices.
+- Walking through pattern lines from Lua is slow. Reading up to 4000 lines of each track
+  took 3.8 seconds on a song with 33 tracks, on every Listen and Apply. Skip empty pattern
+  tracks with `is_empty`, stop after a few notes, and keep the result
+  (`src/song_reader.lua`). One callback that runs for about ten seconds makes Renoise show a
+  script error, and it makes `renoise.py` give up on the bridge. `renoise.py --timeout N eval`
+  waits longer.
+- `App.guard` logs an error and raises it again, so Renoise still shows its popup. A timer
+  that fails would show one on every tick: catch the error in the timer function and stop
+  (`tick` in `src/listen.lua`, `animate` in `src/ui.lua`).
 - Reading a global that was never assigned raises an error inside Renoise. Use
   `rawget(_G, "NAME")` in `just eval` scripts.
 - Redrawing a small canvas nine times a second costs no measurable CPU.
 - A `vb:text` grows with its text and widens the dialog, whatever `width` says. Cut long
   texts and put the full text in the tooltip. Hidden views take no space, so a row that
   must keep its place stays visible with empty text.
+- A text view never shrinks by itself, and a new `font` makes it grow for the text it still
+  holds. To measure a text, empty the view, set the font, set `width = 4`, then set the
+  text and read `width`. `src/ui/board.lua` sizes its blocks this way.
+- A canvas takes child views (`views = {...}`), placed with `origin`. A canvas cannot draw
+  text, so labels are `vb:text` children with `style = "custom"` and a `color`. Its
+  `mouse_handler` gets positions in the canvas's own coordinates.
 - Renoise renames a track with a default name ("Track 06") when its index changes.
+- Rendering a pattern range moves `selected_sequence_index`. A run that renders several
+  times must fix the position at its start, use it for every render and restore the user's
+  position at the end. Check must render what Listen rendered, or the two cannot be compared.
+- Renoise once crashed with a segfault in its own render code (`TAudioPlayer::CalcBuffer`)
+  when a render started right after many solo, mute and device state changes: 33 tracks, 28
+  devices switched. `src/listen.lua` therefore sets the states, waits (`SETTLE_TICKS`), and
+  only then renders. Do not remove that wait. The crash log is the end of
+  `~/.config/Renoise/V3.5.5/Log.txt`.
+- `renoise.app():load_song` shows a "Save changes?" prompt when the song was modified, and
+  only the user can answer it. Listen does not mark a song as modified. Apply does.
+- A `dev.set` on a popup picks an entry, which is how to test the problem and wish lists:
+  `just eval 'dev.set("problem", 2)'`. A button has no value, so call the session function.
 
 ## Git
 

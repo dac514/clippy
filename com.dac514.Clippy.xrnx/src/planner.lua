@@ -7,14 +7,14 @@
   Faults are measured, wishes are picked:
   * A fault rule becomes a move that is ON when the measurement proves it.
   * A wish rule becomes a move that is OFF until the user switches it on.
-  * A complaint switches on the rules that the gist lists for that problem.
+  * A complaint switches on the rules that the rule book lists for that problem.
 
-  Without measurements the plan holds only filters (on, "by the book") and
-  cuts (off, to be confirmed by Listen), because the gist says to boost only
+  Without measurements the plan holds only filters (on, as the rule book says) and
+  cuts (off, to be confirmed by Listen), because the rule book says to boost only
   what is already in the sound.
 ]]
 
-local gist = require "src.rules.gist"
+local rulebook = require "src.rules.mix"
 local master = require "src.rules.master"
 local measure = require "src.dsp.measure"
 local match = require "src.dsp.match"
@@ -23,7 +23,7 @@ local roles_lib = require "src.roles"
 
 local M = {}
 
-M.BOLDNESS = { gentle = 0.6, book = 1.0, bold = 1.4 }
+M.BOLDNESS = { gentle = 0.6, normal = 1.0, bold = 1.4 }
 
 -- A narrow peak must stand this far above its surroundings to count as a resonance.
 local RESONANCE_DB = 8
@@ -34,6 +34,12 @@ local PITCHED_PEAK_DB = 5
 -- At most this many tracks may boost below 150 Hz ("do not boost the bass on too many tracks").
 local LOW_BOOST_TRACKS = 2
 local LOW_BOOST_BELOW_HZ = 150
+
+---What the user said sounds wrong.
+---@class Complaint
+---@field problem string Problem id from `rulebook.problems`.
+---@field roles string[]? Only tracks with one of these roles. nil means every track.
+---@field track integer? Only this track (for problems with scope "track").
 
 ---@class PlannerOptions
 ---@field roles table<integer, string> Role of each track, by track index.
@@ -125,7 +131,7 @@ local function fit_to_measurement(move, rule, m, pitched)
   local lo, hi = span(rule)
   if move.gain > 0 then
     if not m or m.silent then
-      move.disabled = "Listen first. The gist says to boost only what is already in the sound."
+      move.disabled = "I have not listened yet. I boost only what is already in the sound."
       return false
     end
     if not measure.has_energy(m, lo, hi) then
@@ -138,7 +144,7 @@ local function fit_to_measurement(move, rule, m, pitched)
     return true
   end
   -- A cut: aim at what stands out in the range. When nothing does, the
-  -- gist's own frequency is the best starting point.
+  -- rule's own frequency is the best starting point.
   if m and not m.silent and rule.range and move.shape == "bell" then
     local peak_freq, prominence = measure.peak(m, lo, hi, smooth)
     if peak_freq and prominence >= 3 then
@@ -165,7 +171,7 @@ local function evaluate_fault(rule, section, m, pitched)
   if not m then
     if rule.book then
       move.on, move.kind = true, "book"
-      move.note = "By the book. Listen to confirm."
+      move.note = "A standard filter for this kind of track."
     else
       move.note = "Not measured yet. Listen to confirm."
     end
@@ -311,7 +317,7 @@ function M.build(info, opts)
   -- 1. Each track on its own: faults and wishes of its role.
   for _, track in ipairs(info.tracks) do
     local role = opts.roles[track.index] or "other"
-    local entry = gist.roles[role] or gist.roles.other
+    local entry = rulebook.roles[role] or rulebook.roles.other
     local m = measurements and measurements[track.index]
     ---@type TrackPlan
     local track_plan =
@@ -367,7 +373,7 @@ function M.build(info, opts)
   end
   if measurements then
     if vocal then
-      local rule = gist.generic.vocal_room
+      local rule = rulebook.generic.vocal_room
       local vocal_level = measure.level(vocal, 1000, 5000)
       local competing =
         { guitar = true, acoustic = true, piano = true, synth = true, pad = true, strings = true }
@@ -376,7 +382,7 @@ function M.build(info, opts)
         if competing[opts.roles[track.index]] and m and not m.silent then
           local level = measure.level(m, 1000, 5000)
           if level >= vocal_level - 3 then
-            local move = base_move(rule, "Tips for the whole mix")
+            local move = base_move(rule, "Whole mix")
             move.kind, move.on = "fault", true
             move.freq = vocal_presence or move.freq
             move.evidence = ("In 1 to 5 kHz this track is at %.0f dB and the vocal is at %.0f dB."):format(
@@ -395,7 +401,7 @@ function M.build(info, opts)
   local low_boost_tracks = LOW_BOOST_TRACKS
   local no_hiss_boosts = false
   for _, complaint in ipairs(complaints) do
-    local problem = gist.problem(complaint.problem)
+    local problem = rulebook.problem(complaint.problem)
     if problem then
       local touched = false
       if problem.special == "fewer_low_boosts" then
@@ -413,10 +419,10 @@ function M.build(info, opts)
         local track_plan = by_index[track.index]
         local role = track_plan.role
         if in_scope(complaint, problem, track, role) then
-          local entry = gist.roles[role] or gist.roles.other
+          local entry = rulebook.roles[role] or rulebook.roles.other
           local m = measurements and measurements[track.index]
           for _, id in ipairs((problem.remedies or {})[role] or {}) do
-            local rule = gist.rule(role, id)
+            local rule = rulebook.rule(role, id)
             if rule then
               force_rule(track_plan, rule, entry.section, m, problem)
               touched = true
@@ -426,7 +432,7 @@ function M.build(info, opts)
           local audio_track = track.type == "sequencer" or track.type == "group"
           if problem.generic and not skip and audio_track then
             for _, id in ipairs(problem.generic) do
-              local rule = gist.generic[id]
+              local rule = rulebook.generic[id]
               local wanted = true
               if m and not m.silent and problem.scope == "mix" then
                 -- With a measurement, a mix-wide cut goes only where there is something to cut.
@@ -440,7 +446,7 @@ function M.build(info, opts)
                 wanted = false
               end
               if wanted then
-                local move = force_rule(track_plan, rule, "Tips for the whole mix", m, problem)
+                local move = force_rule(track_plan, rule, "Whole mix", m, problem)
                 if id == "vocal_room" and vocal_presence then
                   move.freq = vocal_presence
                 end
@@ -451,7 +457,7 @@ function M.build(info, opts)
         end
       end
       if not touched then
-        plan.notes[#plan.notes + 1] = ('The gist has no "%s" rule for these tracks.'):format(
+        plan.notes[#plan.notes + 1] = ('I have no "%s" rule for these tracks.'):format(
           problem.label
         )
       end
@@ -583,7 +589,7 @@ end
 ---@param role string
 ---@return string
 function M.role_label(role)
-  local entry = gist.roles[role]
+  local entry = rulebook.roles[role]
   return entry and entry.label or role
 end
 

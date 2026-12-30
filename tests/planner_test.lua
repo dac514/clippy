@@ -1,14 +1,13 @@
 --[[
-  Tests for the rule engine: role guesses, typed complaints, the planner, the
+  Tests for the rule engine: role guesses, the planner, the
   plan helpers, the device adapters and reference matching. All of them are
   pure, so fixed measurements go in and the moves are checked.
 ]]
 
 local t = require "tests.helper"
-local gist = require "src.rules.gist"
+local rulebook = require "src.rules.mix"
 local master = require "src.rules.master"
 local roles = require "src.roles"
-local complaints = require "src.complaints"
 local planner = require "src.planner"
 local plan_lib = require "src.plan"
 local devices = require "src.devices"
@@ -113,32 +112,32 @@ local function spectrum(humps, fields)
   end, fields)
 end
 
--- The gist as data ------------------------------------------------------------
+-- The rule book as data -------------------------------------------------------
 
 do
   local ids = {}
-  for _, problem in ipairs(gist.problems) do
+  for _, problem in ipairs(rulebook.problems) do
     t.check(not ids[problem.id], "problems: id " .. problem.id .. " is unique")
     ids[problem.id] = true
     for role, list in pairs(problem.remedies or {}) do
-      t.check(gist.roles[role] ~= nil, ("problem %s: role %s exists"):format(problem.id, role))
+      t.check(rulebook.roles[role] ~= nil, ("problem %s: role %s exists"):format(problem.id, role))
       for _, id in ipairs(list) do
         t.check(
-          gist.rule(role, id) ~= nil,
+          rulebook.rule(role, id) ~= nil,
           ("problem %s: rule %s.%s exists"):format(problem.id, role, id)
         )
       end
     end
     for _, id in ipairs(problem.generic or {}) do
       t.check(
-        gist.generic[id] ~= nil,
+        rulebook.generic[id] ~= nil,
         ("problem %s: generic rule %s exists"):format(problem.id, id)
       )
     end
   end
-  t.eq(#gist.problems, 18, "problems: every row of the gist's table is there")
-  for _, role in ipairs(gist.role_order) do
-    local entry = gist.roles[role]
+  t.eq(#rulebook.problems, 18, "problems: every row of the problem table is there")
+  for _, role in ipairs(rulebook.role_order) do
+    local entry = rulebook.roles[role]
     t.check(entry ~= nil, "role_order: " .. role .. " is a role")
     local seen = {}
     for _, rule in ipairs(entry and entry.rules or {}) do
@@ -157,10 +156,10 @@ do
     end
   end
   local count = 0
-  for _ in pairs(gist.roles) do
+  for _ in pairs(rulebook.roles) do
     count = count + 1
   end
-  t.eq(count, #gist.role_order, "role_order: lists every role")
+  t.eq(count, #rulebook.role_order, "role_order: lists every role")
 end
 
 -- Role guesses ----------------------------------------------------------------
@@ -207,36 +206,6 @@ do
   t.eq(guesses[9].role, "send", "guess: a plain send")
 end
 
--- Typed complaints ------------------------------------------------------------
-
-do
-  local function problems(text)
-    local out = {}
-    for _, complaint in ipairs(complaints.parse(text)) do
-      out[#out + 1] = complaint.problem
-    end
-    return table.concat(out, ",")
-  end
-  t.eq(problems "The mix sounds muddy", "muddy", "typed: muddy")
-  t.eq(problems "muddy and harsh", "muddy,harsh", "typed: two problems")
-  t.eq(problems "I can't hear the vocals", "vocals_hidden", "typed: vocals buried")
-  t.eq(
-    problems "vocals are buried",
-    "vocals_hidden",
-    "typed: buried vocals are not a second problem"
-  )
-  t.eq(problems "the bass is weak", "bass_weak", "typed: weak bass is not thin")
-  t.eq(problems "bass is unclear", "bass_unclear", "typed: unclear bass")
-  t.eq(problems "too bright", "too_bright", "typed: too bright")
-  t.eq(problems "not bright enough", "dull", "typed: not bright is dull")
-  t.eq(problems "it is tiring to listen to", "tiring", "typed: tiring")
-  t.eq(problems "hello there", "", "typed: an unknown text matches nothing")
-  local kick = complaints.parse "the kick has no punch"
-  t.eq(kick[1].problem, "no_punch", "typed: no punch")
-  t.eq(kick[1].roles and kick[1].roles[1], "kick", "typed: the instrument narrows the complaint")
-  t.eq(complaints.label "vocals_hidden", "Vocals buried", "label: comes from the gist table")
-end
-
 -- The planner -----------------------------------------------------------------
 
 local info = {
@@ -253,14 +222,14 @@ local info = {
 }
 local role_map = { "kick", "bass", "vocal", "guitar", "snare", "master", "reverb" }
 
-do -- Before Listen: filters by the book, cuts off, boosts disabled.
+do -- Before Listen: standard filters on, cuts off, boosts disabled.
   local plan = planner.build(info, { roles = role_map })
   t.check(not plan.listened, "no listen: the plan says so")
   local vocal = tp(plan, 3)
   local cleanup = find(vocal.moves, "cleanup")
   t.check(
     cleanup and cleanup.on and cleanup.kind == "book",
-    "no listen: the vocal high-pass is on by the book"
+    "no listen: the vocal high-pass is on as a standard filter"
   )
   local mud = find(tp(plan, 1).moves, "mud")
   t.check(mud and not mud.on and mud.note ~= nil, "no listen: a cut waits for Listen")
@@ -357,7 +326,7 @@ do -- Switches, boldness and the limit on low boosts.
     "bass gets weaker: only one track may boost the lows"
   )
 
-  local book =
+  local normal =
     planner.build(info, { roles = role_map, measurements = measurements, switches = switches })
   local bold = planner.build(info, {
     roles = role_map,
@@ -365,7 +334,7 @@ do -- Switches, boldness and the limit on low boosts.
     switches = switches,
     boldness = planner.BOLDNESS.bold,
   })
-  local a = find(tp(book, 1).moves, "fuller").gain
+  local a = find(tp(normal, 1).moves, "fuller").gain
   local b = find(tp(bold, 1).moves, "fuller").gain
   near(b / a, 1.4, 0.001, "boldness: scales the gains")
   local off = planner.build(info, {
@@ -544,7 +513,7 @@ do -- A complaint does not make a group repeat a member's cut either.
     find(tp(plan, 1).moves, "mud").freq,
     300,
     1,
-    "cut: with nothing standing out, the gist's frequency is used"
+    "cut: with nothing standing out, the rule's own frequency is used"
   )
   local again = planner.build(grouped, {
     roles = { "kick", "drums", "master" },
@@ -644,6 +613,17 @@ do
   t.check(#c.bands >= 1 and c.bands[1].delta < 0, "compare: the range went down")
   near(c.loudness, -1, 0.01, "compare: loudness change")
   t.check(#plan_lib.comparison_lines(c) >= 2, "compare: the report has lines")
+  near(c.moves[1].planned, -6, 0.1, "compare: a single cut plans its own gain")
+
+  -- A high-pass above the cut also lowers the level there. The plan at that
+  -- frequency is what both filters do together.
+  track_plan.moves[2] =
+    { id = "rumble", device = "filter", shape = "highpass", freq = 600, on = true }
+  c = plan_lib.compare(before, after, track_plan)
+  local together = biquad.curve(track_plan.moves, { 315 })[1]
+  near(c.moves[1].planned, together, 0.01, "compare: the plan includes the high-pass")
+  t.check(c.moves[1].planned < -12, "compare: which is far more than the cut alone")
+  t.eq(#c.moves, 1, "compare: only the bell is reported")
 end
 
 -- Device adapters -------------------------------------------------------------

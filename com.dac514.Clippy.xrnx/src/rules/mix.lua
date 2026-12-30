@@ -1,22 +1,23 @@
 --[[
-  The "Music production tips" gist as data. Pure: no `renoise.*`.
-  Source: https://gist.github.com/dac514/b8edec8dc61ffec787586380ef5074dc
+  Clippy's mixing rule book, as data. Pure: no `renoise.*`.
 
-  Every rule names the gist section it comes from. A rule is one of:
+  The rules were written down from the author's music production notes
+  (https://gist.github.com/dac514/b8edec8dc61ffec787586380ef5074dc). The tool
+  does not need them at run time and never mentions them to the user.
+
+  Every rule names the section of the rule book it belongs to. A rule is one of:
 
   * a **fault**: something a measurement can prove (`detect` says how). Fault
     moves are on by default when the measurement confirms them.
   * a **wish**: a taste move. Wish moves are switches that are off by default.
 
-  The numbers are the gist's starting points. Where the gist gives a range,
-  `range` holds it and the planner picks the frequency from the measurement.
-  Where the gist gives no number (for example "slow attack"), the value here is
-  this tool's reading of it, and the comment says so.
+  The numbers are starting points. Where a rule covers a range, `range` holds
+  it and the planner picks the frequency from the measurement. Where the notes
+  give no number (for example "slow attack"), the value here is this tool's
+  reading of it, and the comment says so.
 ]]
 
 local M = {}
-
-M.source = "https://gist.github.com/dac514/b8edec8dc61ffec787586380ef5074dc"
 
 ---@alias RuleShape "bell"|"highpass"|"low_shelf"|"high_shelf"|"compressor"|"reverb"|"mono"
 ---@alias RuleDetect "excess"|"peak"|"low"|"stereo"
@@ -26,11 +27,11 @@ M.source = "https://gist.github.com/dac514/b8edec8dc61ffec787586380ef5074dc"
 ---@field label string
 ---@field kind "fault"|"wish"
 ---@field shape RuleShape
----@field text string The gist's advice.
----@field section string? Gist section. Defaults to the role's section.
+---@field text string The advice, as a sentence.
+---@field section string? Section of the rule book. Defaults to the role's section.
 ---@field freq number? Default frequency in Hz.
 ---@field range number[]? {lo, hi}: the measurement picks the frequency inside.
----@field gain number? dB at "By the book". Negative is a cut.
+---@field gain number? dB at normal strength. Negative is a cut.
 ---@field q number?
 ---@field detect RuleDetect? How a measurement proves a fault.
 ---@field threshold number? dB; the meaning depends on `detect`.
@@ -43,7 +44,7 @@ M.source = "https://gist.github.com/dac514/b8edec8dc61ffec787586380ef5074dc"
 
 ---@class RoleRules
 ---@field label string Name shown in the dialog.
----@field section string Gist section.
+---@field section string Section of the rule book.
 ---@field rules Rule[]
 
 ---@param id string
@@ -91,7 +92,7 @@ local function mud(range, freq, text)
   }
 end
 
--- The gist gives ratios, "slow attack" and "medium release". 30 ms and 150 ms
+-- The notes give ratios, "slow attack" and "medium release". 30 ms and 150 ms
 -- are this tool's reading of those words.
 ---@param ratio number
 ---@param text string
@@ -146,7 +147,7 @@ M.generic = {
     gain = -3,
     q = 1.4,
     text = "Boxiness is in 150 to 400 Hz.",
-    section = "Fixing common problems",
+    section = "Common problems",
   },
   standout = wish(
     "standout",
@@ -159,7 +160,7 @@ M.generic = {
   ),
   duller = wish("duller", "Less bright", 5500, -3, 1.4, "Cut 5 to 6 kHz to dull a part.", {
     range = { 5000, 6000 },
-    section = "Fixing common problems",
+    section = "Common problems",
   }),
   bass_room = wish(
     "bass_room",
@@ -168,7 +169,7 @@ M.generic = {
     -2,
     1.0,
     "Cut 400 to 800 Hz on some of the other instruments to make the bass clearer.",
-    { range = { 400, 800 }, section = "Tips for the whole mix" }
+    { range = { 400, 800 }, section = "Whole mix" }
   ),
   vocal_room = wish(
     "vocal_room",
@@ -177,7 +178,7 @@ M.generic = {
     -2.5,
     1.0,
     "Cut somewhere in 1 to 5 kHz to bring the vocal to the front.",
-    { range = { 1000, 5000 }, section = "Tips for the whole mix" }
+    { range = { 1000, 5000 }, section = "Whole mix" }
   ),
 }
 
@@ -348,13 +349,13 @@ M.roles = {
       mud({ 200, 500 }, 300, "Cut around 300 Hz."),
       {
         id = "centre",
-        label = "Centre the bass",
+        label = "Bass not centred",
         kind = "fault",
         shape = "mono",
         detect = "stereo",
         threshold = 0.7,
         text = "Keep the bass fairly centred.",
-        section = "Tips for the whole mix",
+        section = "Whole mix",
       },
       wish("body", "Body", 60, 3, 1.4, "Boost around 60 Hz.", { range = { 50, 100 } }),
       wish("attack", "More attack", 850, 2, 1.4, "Attack is at 700 Hz to 1 kHz.", {
@@ -598,7 +599,7 @@ M.roles = {
   },
   drums = {
     label = "Drums",
-    section = "Tips for the whole mix",
+    section = "Whole mix",
     rules = {
       mud({ 250, 500 }, 300, MUD_AREA),
       compress(4, "Ratio 4:1, slow attack, medium release."),
@@ -613,7 +614,7 @@ M.roles = {
   },
   bus = {
     label = "Group",
-    section = "Tips for the whole mix",
+    section = "Whole mix",
     rules = {
       mud({ 250, 500 }, 300, MUD_AREA),
     },
@@ -637,12 +638,12 @@ M.roles = {
   },
   send = {
     label = "Send",
-    section = "Tips for the whole mix",
+    section = "Whole mix",
     rules = {},
   },
   master = {
     label = "Master",
-    section = "Tips for the whole mix",
+    section = "Whole mix",
     rules = {
       {
         id = "sub",
@@ -718,13 +719,13 @@ M.role_order = {
 ---@field id string
 ---@field label string
 ---@field scope "mix"|"track" A track problem needs a selected track.
----@field text string The gist's advice.
+---@field text string The advice, as a sentence.
 ---@field remedies table<string, string[]>? role -> rule ids to switch on
 ---@field generic string[]? ids of generic rules to switch on
 ---@field generic_except table<string, boolean>? roles that the generic rules skip
 ---@field special "fewer_low_boosts"|"no_hiss_boosts"|nil
 
----The "Fixing common problems" table.
+---The "Common problems" table.
 ---@type Problem[]
 M.problems = {
   {

@@ -1,15 +1,14 @@
-# Flat Top
+# Clippy
 
-Flat Top is a mix and master assistant for [Renoise](https://www.renoise.com). It measures
-your song, tells you what it finds, and proposes chains of native devices that fix it. You
+Clippy is a mix and master assistant for [Renoise](https://www.renoise.com). It listens
+to your song, tells you what it finds, and shows a plan of native devices that fix it. You
 see the plan before anything changes, and you can take it back.
 
-The rules come from a collection of
-[music production tips](https://gist.github.com/dac514/b8edec8dc61ffec787586380ef5074dc).
-Flat Top needs no internet connection and no AI service. The repository is named `clippy`
-after the idea that started it: a cheesy assistant, but for mixing.
+Clippy carries its own rule book. It needs no internet connection and no AI service. The
+name is a pun: a cheesy assistant like the one in old office software, for audio that
+clips.
 
-The user guide is [`com.dac514.FlatTop.xrnx/README.md`](com.dac514.FlatTop.xrnx/README.md).
+The user guide is [`com.dac514.Clippy.xrnx/README.md`](com.dac514.Clippy.xrnx/README.md).
 
 ## How it works
 
@@ -18,7 +17,8 @@ Read     src/song_reader.lua   tracks, groups, device chains, instrument names
 Guess    src/roles.lua         what each track is: kick, bass, vocal ...
 Listen   src/listen.lua        render the master and each track, then measure (src/dsp/)
 Plan     src/planner.lua       rules (src/rules/) + measurements -> a plan (src/plan.lua)
-Show     src/ui.lua            the dialog, the spectrum and EQ curve, the mascot
+Show     src/ui.lua            the dialog: the steps (src/flow.lua), the mascot, the plan as a
+                               picture (src/board.lua), the spectrum and the EQ curve
 Apply    src/apply.lua         the plan as native devices (src/devices.lua), and Take it back
 Check    src/session.lua       render again and compare, and set the limiter to the target
 ```
@@ -35,7 +35,7 @@ This project was made from the [ReSlop](https://github.com/dac514/reslop) starte
 rest of this page is the kit's guide to the tooling.
 
 ```
-com.dac514.FlatTop.xrnx/   the tool: manifest.xml, main.lua, src/, dev/ (the bridge)
+com.dac514.Clippy.xrnx/   the tool: manifest.xml, main.lua, src/, dev/ (the bridge)
 scripts/renoise.py    one small Python script that does all the chores below
 justfile              short names for the chores, so you can type `just reload`
 tests/                unit tests that run without Renoise (`just test`)

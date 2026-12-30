@@ -2,7 +2,7 @@
   Reference matching: fit a few broad EQ bands so that the tone of the master
   comes close to the tone of a reference track. Pure: no `renoise.*`.
 
-  This feature is not in the gist. It compares the long-term spectra, ignores
+  It compares the long-term spectra, ignores
   the difference in overall level, and fits six broad bands to what remains.
 ]]
 
@@ -222,7 +222,7 @@ function M.moves(mix, reference, max_gain)
       q = band.q,
       on = true,
       label = "Match",
-      rule = "Flat Top's master rules / Reference",
+      rule = "Clippy's master rules / Reference",
       reason = "Bring the tone of the mix closer to the reference track.",
       evidence = ("The reference has %.1f dB %s %s."):format(
         math.abs(band.gain),

@@ -15,12 +15,12 @@
   track. Tracks that the user muted are not rendered.
 
   A soloed track still runs through its group and through the master. So for
-  the check after Apply, only the devices of Flat Top on the measured track
+  the check after Apply, only the devices of Clippy on the measured track
   (and, for a group, on its members) stay on. Otherwise the master's limiter
   would show up in the result of every track. The user's own devices on a
   group or on the master do colour a track's measurement.
 
-  Mute states and the bypass states of Flat Top's devices are changed for the
+  Mute states and the bypass states of Clippy's devices are changed for the
   renders and are restored afterwards, also when a render is cancelled.
 ]]
 
@@ -34,20 +34,24 @@ local M = {}
 ---@field tracks integer[] Track indices to render with solo (sequencer and group tracks).
 ---@field master integer Index of the master track.
 ---@field range "song"|"pattern" What to render.
----@field with_devices boolean true keeps Flat Top's devices active (for the check after Apply).
----@field on_progress fun(done: integer, total: integer, name: string)?
+---@field sequence integer? For "pattern": the position in the sequence. Default: the selected one.
+---@field with_devices boolean true keeps Clippy's devices active (for the check after Apply).
+---@field on_progress fun(done: integer, total: integer, name: string, track: integer?)?
 ---@field on_done fun(measurements: table<integer, Measurement>?, problem: string?)
 
 ---@class ListenRun
 ---@field song renoise.Song
 ---@field opts ListenOptions
 ---@field jobs { track: integer?, name: string }[]
+---@field sequence integer The position in the sequence that a "pattern" run renders.
+---@field selected_sequence integer Where the user was in the sequence. It is restored at the end.
 ---@field index integer
 ---@field mutes table<integer, renoise.Track.MuteState>
 ---@field owned { track: integer, device: renoise.AudioDevice, active: boolean }[]
 ---@field measurements table<integer, Measurement>
 ---@field path string
----@field phase "render"|"measure"|"idle"
+---@field phase "settle"|"render"|"measure"|"idle"
+---@field settle_ticks integer Timer ticks since the states of the current job were set.
 ---@field rendering_seen boolean
 ---@field quiet_ticks integer
 ---@field routine thread?
@@ -73,17 +77,36 @@ end
 
 local tick -- forward declaration
 
+---Switch every solo off. Un-soloing one track changes the solo state of
+---others: the members of a soloed group read as soloed too, and un-soloing
+---one of them leaves the rest in a new solo state. So the tracks are scanned
+---again after every change, until none is soloed. One pass over the tracks is
+---not enough: it once left every track flagged as soloed, and the next solo
+---then did nothing, so that tracks were measured as the whole mix.
+---@param song renoise.Song
+---@return boolean clear
+local function clear_solo(song)
+  for _ = 1, 4 * #song.tracks do
+    local found = false
+    for _, track in ipairs(song.tracks) do
+      if track.type ~= renoise.Track.TRACK_TYPE_MASTER and track.solo_state then
+        track.solo_state = false
+        found = true
+        break
+      end
+    end
+    if not found then
+      return true
+    end
+  end
+  return false
+end
+
 ---Clear any solo, then give every track the mute state it had at the start.
 ---@param song renoise.Song
 ---@param mutes table<integer, renoise.Track.MuteState>
 local function restore_mutes(song, mutes)
-  for _, track in ipairs(song.tracks) do
-    -- Un-soloing one track changes the solo state of the others, so each
-    -- state is read just before it is changed.
-    if track.type ~= renoise.Track.TRACK_TYPE_MASTER and track.solo_state then
-      track.solo_state = false
-    end
-  end
+  clear_solo(song)
   for index, track in ipairs(song.tracks) do
     local wanted = mutes[index]
     if wanted and track.type ~= renoise.Track.TRACK_TYPE_MASTER and track.mute_state ~= wanted then
@@ -108,6 +131,10 @@ local function finish(problem)
     restore_mutes(finished.song, finished.mutes)
     for _, entry in ipairs(finished.owned) do
       entry.device.is_active = entry.active
+    end
+    -- Rendering a pattern moves Renoise's position in the sequence.
+    if finished.song.selected_sequence_index ~= finished.selected_sequence then
+      finished.song.selected_sequence_index = finished.selected_sequence
     end
   end)
   os.remove(finished.path)
@@ -135,7 +162,73 @@ local function is_member(song, index, group_index)
   return false
 end
 
----Start the render of the current job.
+---True when a solo of track `index` left nothing else to hear: every other
+---sequencer track is muted, except the ones inside `index` when it is a group.
+---@param song renoise.Song
+---@param index integer
+---@return boolean
+local function is_isolated(song, index)
+  for other, track in ipairs(song.tracks) do
+    local outside = other ~= index and not is_member(song, other, index)
+    if
+      outside
+      and track.type == renoise.Track.TRACK_TYPE_SEQUENCER
+      and track.mute_state == renoise.Track.MUTE_STATE_ACTIVE
+    then
+      return false
+    end
+  end
+  return true
+end
+
+---True when a track holds notes or commands in the part that a run renders.
+---A track without them is silent there, so its render can be left out. That
+---matters, because Renoise freezes for more than a second around each render.
+---A group plays when one of its members does.
+---@param song renoise.Song
+---@param index integer
+---@param range "song"|"pattern"
+---@param sequence integer
+---@return boolean
+local function plays(song, index, range, sequence)
+  local track = song.tracks[index]
+  if track.type == renoise.Track.TRACK_TYPE_GROUP then
+    for other, member in ipairs(song.tracks) do
+      if
+        member.type == renoise.Track.TRACK_TYPE_SEQUENCER
+        and is_member(song, other, index)
+        and plays(song, other, range, sequence)
+      then
+        return true
+      end
+    end
+    return false
+  end
+  local sequencer = song.sequencer
+  if range == "pattern" then
+    sequence = math.min(sequence, #sequencer.pattern_sequence)
+    return not song:pattern(sequencer:pattern(sequence)):track(index).is_empty
+  end
+  local seen = {} ---@type table<integer, boolean>
+  for _, pattern_index in ipairs(sequencer.pattern_sequence) do
+    if not seen[pattern_index] then
+      seen[pattern_index] = true
+      if not song:pattern(pattern_index):track(index).is_empty then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+-- Renoise's audio engine takes changes of solo, mute and device states on its
+-- own thread. A render that started in the same moment as such changes once
+-- crashed Renoise inside its render code (33 tracks, 28 devices switched). So
+-- each job sets its states first, then waits this long, then renders.
+local SETTLE_TICKS = 8
+
+---Set the solo, mute and device states for the current job. The render
+---starts from the timer, after the states have settled.
 local function start_job()
   local current = assert(run)
   local job = current.jobs[current.index]
@@ -143,6 +236,11 @@ local function start_job()
   restore_mutes(song, current.mutes)
   if job.track then
     song.tracks[job.track].solo_state = true
+    -- A measurement of the wrong sound is worse than none.
+    if not is_isolated(song, job.track) then
+      finish(("I could not solo %s, so I stopped."):format(job.name))
+      return
+    end
   end
   for _, entry in ipairs(current.owned) do
     local on = current.opts.with_devices
@@ -152,11 +250,21 @@ local function start_job()
     end
   end
   if current.opts.on_progress then
-    current.opts.on_progress(current.index - 1, #current.jobs, job.name)
+    current.opts.on_progress(current.index - 1, #current.jobs, job.name, job.track)
   end
+  current.phase = "settle"
+  current.settle_ticks = 0
+end
+
+---Start the render of the current job.
+local function render_job()
+  local current = assert(run)
+  local song = current.song
   local options = { sample_rate = 44100, bit_depth = 32, priority = "high" }
   if current.opts.range == "pattern" then
-    local sequence = song.selected_sequence_index
+    -- Every render of a run takes the same pattern, also when the user moves
+    -- to another one in the meantime.
+    local sequence = math.min(current.sequence, #song.sequencer.pattern_sequence)
     local pattern = song:pattern(song.sequencer:pattern(sequence))
     options.start_pos = renoise.SongPos(sequence, 1)
     options.end_pos = renoise.SongPos(sequence, pattern.number_of_lines)
@@ -194,12 +302,18 @@ local function start_job()
   end
 end
 
-function tick()
+---One step of the run: wait, watch the render, or measure a slice.
+local function step()
   local current = run
   if not current then
     return
   end
-  if current.phase == "render" then
+  if current.phase == "settle" then
+    current.settle_ticks = current.settle_ticks + 1
+    if current.settle_ticks >= SETTLE_TICKS then
+      render_job()
+    end
+  elseif current.phase == "render" then
     -- The callback of `render` only runs on success. A render that was
     -- cancelled just stops, so watch for that here.
     if current.song.rendering then
@@ -231,13 +345,22 @@ function tick()
   end
 end
 
+---The timer function. Renoise shows an error popup for an error in a timer
+---and keeps calling it, so an error ends the run here and restores the song.
+function tick()
+  local ok, err = pcall(step)
+  if not ok then
+    pcall(finish, "Listening failed: " .. tostring(err))
+  end
+end
+
 ---Start listening. The result arrives through `opts.on_done`.
 ---@param song renoise.Song
 ---@param opts ListenOptions
 ---@return boolean started, string? reason
 function M.start(song, opts)
   if run then
-    return false, "Flat Top is already listening."
+    return false, "Clippy is already listening."
   end
   if song.rendering then
     return false, "Renoise is rendering already."
@@ -247,20 +370,32 @@ function M.start(song, opts)
     song = song,
     opts = opts,
     jobs = { { track = nil, name = "the whole mix" } },
+    sequence = opts.sequence or song.selected_sequence_index,
+    selected_sequence = song.selected_sequence_index,
     index = 1,
     mutes = {},
     owned = {},
     measurements = {},
     path = os.tmpname "wav",
     phase = "idle",
+    settle_ticks = 0,
     rendering_seen = false,
     quiet_ticks = 0,
   }
+  -- A solo that is still on would hide most of the mix. It is switched off,
+  -- as the solo button itself would do, before the mute states are saved.
+  clear_solo(song)
   for _, index in ipairs(opts.tracks) do
     local track = song.tracks[index]
     -- A track that the user muted stays out of the mix, so it is not measured.
+    -- A track without notes in the rendered part is known to be silent, so it
+    -- is not rendered.
     if track and track.mute_state == renoise.Track.MUTE_STATE_ACTIVE then
-      new.jobs[#new.jobs + 1] = { track = index, name = track.name }
+      if plays(song, index, opts.range, new.sequence) then
+        new.jobs[#new.jobs + 1] = { track = index, name = track.name }
+      else
+        new.measurements[index] = measure.silence()
+      end
     end
   end
   for index, track in ipairs(song.tracks) do
@@ -274,7 +409,10 @@ function M.start(song, opts)
   end
   run = new
   hooks.timer(tick, 50)
-  start_job()
+  local ok, err = pcall(start_job)
+  if not ok then
+    pcall(finish, "Listening could not start: " .. tostring(err))
+  end
   return true
 end
 

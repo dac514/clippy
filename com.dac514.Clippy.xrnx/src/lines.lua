@@ -1,5 +1,5 @@
 --[[
-  What Flat Top says. Pure: no `renoise.*`.
+  What Clippy says. Pure: no `renoise.*`.
 
   Every line is hand-written. The mood that goes with a line tells the dialog
   which face to draw (see src/mascot_shape.lua).
@@ -20,8 +20,8 @@ end
 ---@return Mood, string
 function M.hello()
   return "idle",
-    "Hi, I am Flat Top. I have not heard your song yet. Press Listen and I will measure every track. "
-      .. "Until then I only suggest filters, by the book."
+    "Hi, I am Clippy. I can listen to your song and look for faults in the mix. "
+      .. "Nothing in your song changes until you say so."
 end
 
 ---@param done integer
@@ -38,30 +38,33 @@ end
 ---@field findings { track: string, label: string, text: string }[]
 ---@field moves integer Active moves.
 ---@field tracks integer Tracks with active moves.
----@field asking { name: string, role: string }? A track whose role is a weak guess.
+---@field asking { name: string, role: string, more: integer? }? The first track whose role is a weak guess, and how many more there are.
+---@field unknown integer? Tracks whose role could not be guessed at all.
 ---@field notes string[]
 
 ---The line for a fresh plan.
 ---@param s PlanSummary
 ---@return Mood, string
 function M.plan(s)
+  if not s.listened then
+    return "idle", "I have not listened to your song yet, so I have no plan."
+  end
   local parts = {}
   local mood = "idle" ---@type Mood
-  if not s.listened then
-    parts[#parts + 1] = "I have not heard your song yet, so I only suggest filters, by the book."
-    if s.moves > 0 then
-      parts[#parts + 1] = ("%s on."):format(count(s.moves, "move is", "moves are"))
-    end
-    parts[#parts + 1] = "Press Listen and I will measure every track."
-  elseif s.clipped > 0 then
+  local closing
+  if s.clipped > 0 then
     mood = "clipped"
     parts[#parts + 1] = ("It looks like your master is clipping. %s full scale."):format(
       count(s.clipped, "sample hits", "samples hit")
     )
-    parts[#parts + 1] = "Shall I lower the level and set a limiter?"
+    parts[#parts + 1] = "My plan lowers the level and sets a limiter."
     if #s.findings > 1 then
-      parts[#parts + 1] = ("I found %s in all."):format(count(#s.findings, "fault", "faults"))
+      parts[#parts + 1] = ("I found %s on %s."):format(
+        count(#s.findings, "fault", "faults"),
+        count(s.tracks, "track", "tracks")
+      )
     end
+    closing = "Shall I apply the plan?"
   elseif #s.findings > 0 then
     local first = s.findings[1]
     parts[#parts + 1] = ("It looks like %s has a problem: %s. %s"):format(
@@ -75,24 +78,40 @@ function M.plan(s)
         count(s.tracks, "track", "tracks")
       )
     end
-    parts[#parts + 1] = "Press Apply and I will fix what is ticked."
+    closing = "The plan shows what I would add. Shall I apply it?"
   else
     mood = "happy"
-    parts[#parts + 1] =
-      "I measured every track and found no faults. Pick a wish, or tell me what is wrong."
+    parts[#parts + 1] = "I listened to every track and found no faults. "
+      .. "If something still sounds wrong, tell me what you hear."
   end
-  if s.asking then
-    if mood ~= "clipped" then
-      mood = "asking"
-    end
-    parts[#parts + 1] = ("Is %s a %s? I could not tell. Please set its role."):format(
+  -- Tracks that the rules cannot place get the general rules. A guess is
+  -- only shown, with a question mark, until the user confirms it.
+  local guesses = s.asking and (1 + (s.asking.more or 0)) or 0
+  local unsure = guesses + (s.unknown or 0)
+  if s.asking and mood ~= "clipped" then
+    mood = "asking"
+  end
+  if unsure == 1 and s.asking then
+    parts[#parts + 1] = ('I am not sure what %s is. My guess is "%s". Click it in the plan to set what it is.'):format(
       s.asking.name,
-      s.asking.role:lower()
+      s.asking.role
     )
+  elseif unsure == 1 then
+    parts[#parts + 1] = "I could not tell what one track is, so it gets my general rules. "
+      .. "Click a track in the plan to set what it is."
+  elseif unsure > 1 then
+    parts[#parts + 1] = (
+      "I am not sure what %d tracks are, so they get my general rules. "
+      .. "Click a track in the plan to set what it is."
+    ):format(unsure)
+    if guesses > 0 then
+      parts[#parts + 1] = "A question mark shows my guess."
+    end
   end
   for _, note in ipairs(s.notes) do
     parts[#parts + 1] = note
   end
+  parts[#parts + 1] = closing
   return mood, table.concat(parts, " ")
 end
 
@@ -103,28 +122,19 @@ end
 function M.complaint(label, advice, switched)
   if switched == 0 then
     return "sorry",
-      ('You said "%s". The gist says: %s I found no track where that applies.'):format(
-        label,
-        advice
-      )
+      ('You said "%s". My advice: %s I found no track where that applies.'):format(label, advice)
   end
   return "idle",
-    ('You said "%s". The gist says: %s I switched on %s.'):format(
+    ('You said "%s". My advice: %s I added %s to the plan.'):format(
       label,
       advice,
-      count(switched, "move", "moves")
+      count(switched, "change", "changes")
     )
 end
 
 ---@return Mood, string
-function M.not_understood()
-  return "sorry",
-    "Sorry, I did not understand that. Try one of the buttons, such as Muddy or Harsh."
-end
-
----@return Mood, string
 function M.nothing_to_apply()
-  return "asking", "Nothing is ticked. Tick a fault or a wish first."
+  return "asking", "The plan is empty, so there is nothing to apply."
 end
 
 ---@param report ApplyReport
@@ -142,10 +152,10 @@ function M.applied(report)
   end
   if report.dropped > 0 then
     parts[#parts + 1] = ("%s did not fit into the EQ."):format(
-      count(report.dropped, "move", "moves")
+      count(report.dropped, "change", "changes")
     )
   end
-  parts[#parts + 1] = "Press Check and I will measure the change. A/B lets you compare by ear."
+  parts[#parts + 1] = "Shall I check the result? I will listen again and measure what changed."
   return "happy", table.concat(parts, " ")
 end
 
@@ -190,6 +200,18 @@ function M.taken_back()
   return "sorry", "Taken back. My devices are as they were before the last Apply."
 end
 
+---@param removed integer
+---@return Mood, string
+function M.removed(removed)
+  if removed == 0 then
+    return "asking", "I have no devices in this song."
+  end
+  return "sorry",
+    ("I removed %s from the song. Take it back puts them in again."):format(
+      count(removed, "device", "devices")
+    )
+end
+
 ---@param reason string
 ---@return Mood, string
 function M.problem(reason)
@@ -200,7 +222,7 @@ end
 ---@return Mood, string
 function M.bypass(bypassed)
   if bypassed then
-    return "idle", "My devices are bypassed. This is your mix without me."
+    return "idle", "My devices are off. This is your mix without me."
   end
   return "happy", "My devices are on again."
 end

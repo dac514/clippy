@@ -17,12 +17,12 @@
 
 local App = {}
 
----@class FlatTopPreferences : renoise.Document.DocumentNode
+---@class ClippyPreferences : renoise.Document.DocumentNode
 ---@field boldness renoise.Document.ObservableString
 ---@field target renoise.Document.ObservableString
 ---@field range renoise.Document.ObservableString
 
-App.name = "Flat Top"
+App.name = "Clippy"
 App.menu_entry = "Main Menu:Tools:" .. App.name .. "..."
 App.track_menu_entries = { "Mixer:" .. App.name .. "...", "DSP Chain:" .. App.name .. "..." }
 App.keybinding = "Global:Tools:Show " .. App.name
@@ -53,9 +53,9 @@ function App.log(text)
   App.log_sink("app", text)
 end
 
----@return FlatTopPreferences
+---@return ClippyPreferences
 function App.prefs()
-  return renoise.tool().preferences --[[@as FlatTopPreferences]]
+  return renoise.tool().preferences --[[@as ClippyPreferences]]
 end
 
 ---Wrap a callback so that errors are logged before being re-raised.
@@ -227,6 +227,19 @@ local function on_tracks_changed()
   App.defer(resync)
 end
 
+---The user selected another track in Renoise: the dialog follows. This is
+---one function for the whole life of the tool, so that it is added only once.
+local on_track_selected = App.guard(function()
+  local entry = App.dialogs.main
+  local song = renoise.song()
+  if entry and entry.dialog.visible and song then
+    local index = song.selected_track_index
+    if App.session.state.selected ~= index then
+      App.session.select(index)
+    end
+  end
+end)
+
 ---Show the main dialog, creating it if needed.
 function App.show_dialog()
   local existing = App.dialogs.main
@@ -236,12 +249,14 @@ function App.show_dialog()
   end
   local song = renoise.song()
   if not song then
-    renoise.app():show_status "Flat Top needs a song."
+    renoise.app():show_status "Clippy needs a song."
     return
   end
   local session = App.session
   local prefs = App.prefs()
-  session.state.boldness = prefs.boldness.value
+  -- A value that an older version saved counts as "normal".
+  local boldness = prefs.boldness.value
+  session.state.boldness = (boldness == "gentle" or boldness == "bold") and boldness or "normal"
   session.state.target = prefs.target.value
   session.state.range = prefs.range.value
   session.state.selected = song.selected_track_index
@@ -249,6 +264,7 @@ function App.show_dialog()
   session.refresh(forget_session)
   forget_session = false
   reg.notifier(song.tracks_observable, on_tracks_changed)
+  reg.notifier(song.selected_track_index_observable, on_track_selected)
   local ui = require "src.ui"
   local vb, root = ui.build(App)
   local dialog = renoise.app():show_custom_dialog(App.name, root)

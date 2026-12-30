@@ -11,7 +11,7 @@ local biquad = require "src.dsp.biquad"
 
 local M = {}
 
-M.WIDTH, M.HEIGHT = 470, 128
+M.WIDTH, M.HEIGHT = 470, 120
 
 local LOW_HZ, HIGH_HZ = 20, 20000
 local EQ_RANGE_DB = 12
@@ -42,6 +42,7 @@ M.COLOR = COLOR
 ---@field view renoise.Views.View
 ---@field canvas renoise.Views.Canvas
 ---@field data CurveData
+---@field show fun(message: string?) Redraw. The legend names only what is drawn.
 
 ---@param freq number
 ---@return number x
@@ -211,6 +212,30 @@ function M.new(vb, id)
       origin = { x = math.floor(x_of(entry[1])) + 3, y = M.HEIGHT - 16 },
     }
   end
+  -- The legend: each word has the colour of its line.
+  local legend = {}
+  for i, entry in ipairs {
+    { "before", COLOR.before_line },
+    { "after", COLOR.after_line },
+    { "reference", COLOR.reference },
+    { "my EQ", COLOR.eq_line },
+  } do
+    legend[i] = vb:text {
+      id = id .. "_legend_" .. i,
+      text = entry[1],
+      style = "custom",
+      color = { entry[2][1], entry[2][2], entry[2][3] },
+      visible = false,
+    }
+  end
+  local message = vb:text {
+    id = id .. "_message",
+    text = "",
+    style = "custom",
+    color = { 150, 158, 176 },
+    origin = { x = 14, y = math.floor(M.HEIGHT / 2) - 22 },
+    visible = false,
+  }
   self.view = vb:stack {
     autosize = false,
     width = M.WIDTH,
@@ -220,9 +245,43 @@ function M.new(vb, id)
       labels[1],
       labels[2],
       labels[3],
-      vb:text { text = "+12 dB", font = "mono", style = "disabled", origin = { x = 4, y = 2 } },
+      legend[1],
+      legend[2],
+      legend[3],
+      legend[4],
+      message,
     },
   }
+
+  function self.show(text)
+    local data = self.data
+    local has_filter = false
+    for _, move in ipairs(data.moves) do
+      has_filter = has_filter or move.device == "eq" or move.device == "filter"
+    end
+    local wanted = {
+      data.before ~= nil and not data.before.silent,
+      data.after ~= nil and not data.after.silent,
+      data.reference ~= nil and data.before ~= nil,
+      has_filter,
+    }
+    -- The words sit in the top right corner, the last one at the edge.
+    local x = M.WIDTH - 8
+    for i = #legend, 1, -1 do
+      local view = legend[i]
+      view.visible = wanted[i]
+      if wanted[i] then
+        x = x - view.width
+        view.origin = { x = x, y = 2 }
+        x = x - 12
+      end
+    end
+    message.visible = text ~= nil
+    if text then
+      message.text = text
+    end
+    self.canvas:update()
+  end
   return self
 end
 

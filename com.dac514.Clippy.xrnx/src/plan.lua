@@ -7,6 +7,7 @@
   table (the rule engine today, another planner later) plugs in here.
 ]]
 
+local biquad = require "src.dsp.biquad"
 local measure = require "src.dsp.measure"
 
 local M = {}
@@ -15,7 +16,7 @@ local M = {}
 ---@field name string
 ---@field display_name string
 ---@field path string
----@field owned boolean Inserted by Flat Top.
+---@field owned boolean Inserted by Clippy.
 ---@field active boolean
 
 ---@class SongTrack
@@ -234,6 +235,74 @@ function M.describe(move)
   return move.label
 end
 
+---A dB amount without its sign: "6" or "5.3".
+---@param db number
+---@return string
+local function amount(db)
+  local text = ("%.1f"):format(math.abs(db))
+  return (text:gsub("%.0$", ""))
+end
+
+---What a move does, in a few plain words. `describe` gives every number.
+---@param move Move
+---@return string
+function M.brief(move)
+  if move.device == "eq" then
+    local verb = move.gain < 0 and "cut" or "boost"
+    local where = M.hz(move.freq)
+    if move.shape == "high_shelf" then
+      where = "above " .. where
+    elseif move.shape == "low_shelf" then
+      where = "below " .. where
+    end
+    return ("%s %s by %s dB"):format(verb, where, amount(move.gain))
+  elseif move.device == "filter" then
+    return ("remove what is below %s"):format(M.hz(move.freq))
+  elseif move.device == "compressor" then
+    return ("compress %g:1"):format(move.ratio or 4)
+  elseif move.device == "maximizer" then
+    local ceiling = ("%.1f"):format(move.ceiling_db or 0)
+    if (move.boost_db or 0) < 0.05 then
+      return ("keep the peaks under %s dB"):format(ceiling)
+    end
+    return ("limit at %s dB, boost %s dB"):format(ceiling, amount(move.boost_db or 0))
+  elseif move.device == "gainer" then
+    local gain = move.gain_db or 0
+    return ("%s the level by %s dB"):format(gain < 0 and "lower" or "raise", amount(gain))
+  elseif move.device == "dc" then
+    return "remove the DC offset"
+  elseif move.device == "stereo" then
+    return "make it mono"
+  elseif move.device == "reverb" then
+    return ("add a small room at %.0f dB"):format(move.wet_db or -18)
+  end
+  return move.label
+end
+
+---A text that is the same for two plans exactly when Apply would build the
+---same devices from them. The dialog uses it to know whether the song is up
+---to date with the plan.
+---@param plan Plan
+---@return string
+function M.signature(plan)
+  local parts = {}
+  for _, track in ipairs(plan.tracks) do
+    for _, move in ipairs(M.active(track)) do
+      parts[#parts + 1] = ("%d %s %s %.2f %.2f %.2f %.2f %.2f"):format(
+        track.track,
+        move.id,
+        move.device,
+        move.freq or 0,
+        move.gain or move.gain_db or move.boost_db or move.wet_db or 0,
+        move.q or move.ratio or move.room or 0,
+        move.ceiling_db or move.threshold_db or 0,
+        (move.attack_ms or 0) + (move.release_ms or 0) + (move.makeup_db or 0)
+      )
+    end
+  end
+  return table.concat(parts, "|")
+end
+
 -- Before and after ------------------------------------------------------------
 
 ---@type { lo: number, hi: number }[]
@@ -255,7 +324,7 @@ M.COMPARE_RANGES = {
 ---@field lufs_after number
 ---@field clipped_after integer
 ---@field bands { lo: number, hi: number, delta: number }[] ranges that changed by 0.5 dB or more
----@field moves { move: Move, planned: number, measured: number }[] each EQ move against its plan
+---@field moves { move: Move, planned: number, measured: number }[] At the frequency of each EQ bell: what all filters of the plan do there together, and what was measured.
 
 ---Compare two measurements of the same track, taken before and after Apply.
 ---@param before Measurement
@@ -283,12 +352,21 @@ function M.compare(before, after, track)
   end
   if track then
     local sixth = 2 ^ (1 / 6)
+    -- A high-pass or a neighbouring band also changes the level at a bell's
+    -- frequency, so the plan is the sum of all filters there.
+    local filters = {}
     for _, move in ipairs(M.active(track)) do
+      if move.device == "eq" or move.device == "filter" then
+        filters[#filters + 1] = move
+      end
+    end
+    for _, move in ipairs(filters) do
       if move.device == "eq" and move.shape == "bell" then
         local lo, hi = move.freq / sixth, move.freq * sixth
         local a, b = measure.mean_db(before, lo, hi), measure.mean_db(after, lo, hi)
         if a and b and a > -100 then
-          result.moves[#result.moves + 1] = { move = move, planned = move.gain, measured = b - a }
+          local planned = biquad.curve(filters, { move.freq })[1]
+          result.moves[#result.moves + 1] = { move = move, planned = planned, measured = b - a }
         end
       end
     end

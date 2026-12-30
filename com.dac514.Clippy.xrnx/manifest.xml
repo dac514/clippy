@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <RenoiseScriptingTool doc_version="0">
   <ApiVersion>6.2</ApiVersion>
-  <Id>com.dac514.FlatTop</Id>
+  <Id>com.dac514.Clippy</Id>
   <Version>1.00</Version>
   <Author>Dac Chartrand [dac.chartrand@gmail.com]</Author>
-  <Name>Flat Top</Name>
+  <Name>Clippy</Name>
   <Category>Mixing, Analysis</Category>
   <Description>A mix and master assistant. It measures your song, shows a plan of native devices and applies it.</Description>
   <Platform>Windows, Mac, Linux</Platform>

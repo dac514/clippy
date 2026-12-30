@@ -6,72 +6,46 @@ local t = require "tests.helper"
 local shape = require "src.mascot_shape"
 local lines = require "src.lines"
 
----@param pose MascotPose
----@return number highest, number lowest
-local function extent(pose)
-  local highest, lowest = -math.huge, math.huge
-  for _, y in ipairs(pose.ys) do
-    highest, lowest = math.max(highest, y), math.min(lowest, y)
-  end
-  return highest, lowest
-end
-
----@param pose MascotPose
----@param level number
----@return integer points at or above `level`
-local function count_at_top(pose, level)
-  local n = 0
-  for _, y in ipairs(pose.ys) do
-    if y >= level then
-      n = n + 1
-    end
-  end
-  return n
-end
-
 -- Shape -----------------------------------------------------------------------
 
 for _, mood in ipairs { "idle", "listening", "asking", "happy", "clipped", "sorry" } do
   local pose = shape.pose(mood, 1.0)
-  t.eq(#pose.xs, shape.POINTS, mood .. ": the wave has all its points")
-  t.eq(#pose.ys, shape.POINTS, mood .. ": for both axes")
-  local highest, lowest = extent(pose)
-  t.check(highest <= 1.0001 and lowest >= -1.4, mood .. ": the wave stays inside the picture")
-  t.check(pose.face_x > 0 and pose.face_x < 0.4, mood .. ": the face is near the front")
   t.eq(#pose.color, 3, mood .. ": has a colour")
+  t.check(pose.level >= 0 and pose.level <= 1, mood .. ": the needle stays on the scale")
+  t.check(math.abs(pose.bob) <= 3, mood .. ": the body stays inside the picture")
 end
 
 do
-  local idle = shape.pose("idle", 1.0)
-  local highest, lowest = extent(idle)
-  t.check(highest < 0.6, "idle: the top is cut flat")
-  t.check(lowest < -0.95, "idle: the bottom is not")
-  t.check(count_at_top(idle, highest - 0.001) >= 6, "idle: several points share the flat top")
+  t.eq(shape.pose("idle", 0.05).eyes, "closed", "idle: it blinks")
+  t.eq(shape.pose("idle", 2.0).eyes, "open", "idle: and opens its eyes again")
+  t.eq(shape.pose("idle", 2.0).mouth, "smile", "idle: a small smile")
+
+  local listening = shape.pose("listening", 1.0)
+  t.eq(listening.headphones, true, "listening: headphones on")
+  t.eq(listening.eyes, "closed", "listening: eyes closed")
+  t.check(
+    shape.pose("listening", 0.1).level ~= shape.pose("listening", 0.4).level,
+    "listening: the needle moves with the music"
+  )
+
+  t.eq(shape.pose("asking", 1.0).brow, "raised", "asking: one eyebrow up")
 
   local happy = shape.pose("happy", 0)
-  t.check(extent(happy) > 0.9, "happy: a full, smooth sine")
   t.eq(happy.eyes, "happy", "happy: smiling eyes")
-  t.eq(happy.mouth, "smile", "happy: a smile")
+  t.eq(happy.mouth, "grin", "happy: a grin")
 
   local clipped = shape.pose("clipped", 1.0)
-  local top, bottom = extent(clipped)
-  t.check(top > 0.99 and bottom < -0.99, "clipped: the wave fills the height")
-  t.check(count_at_top(clipped, 0.99) >= shape.POINTS / 3, "clipped: it is nearly square")
+  t.eq(clipped.level, 1, "clipped: the needle is at the end of the scale")
   t.eq(clipped.eyes, "wide", "clipped: wide eyes")
   t.check(clipped.shake ~= 0, "clipped: it shakes")
   t.check(clipped.color[1] > 200 and clipped.color[2] < 120, "clipped: it is red")
 
   local sorry = shape.pose("sorry", 1.0)
-  local last = sorry.ys[#sorry.ys]
-  t.check(last < -0.2, "sorry: the tail droops")
+  t.eq(sorry.brow, "worried", "sorry: worried eyebrows")
+  t.eq(sorry.mouth, "frown", "sorry: a frown")
   t.check(sorry.look_y < 0, "sorry: it looks down")
+  t.check(sorry.level < 0.2, "sorry: the needle drops")
 
-  t.eq(shape.pose("listening", 1.0).headphones, true, "listening: headphones on")
-  t.eq(shape.pose("listening", 1.0).eyes, "closed", "listening: eyes closed")
-  t.eq(shape.pose("asking", 1.0).brow, true, "asking: one eyebrow up")
-
-  t.eq(shape.pose("idle", 0.05).eyes, "closed", "idle: it blinks")
-  t.eq(shape.pose("idle", 2.0).eyes, "open", "idle: and opens its eyes again")
   local unknown = "nonsense" ---@type any
   t.eq(
     shape.pose(unknown, 1.0).color[1],
@@ -85,7 +59,12 @@ end
 do
   local mood, text = lines.hello()
   t.eq(mood, "idle", "hello: idle")
-  t.check(text:find "Listen" ~= nil, "hello: points to Listen")
+  t.check(text:find "listen to your song" ~= nil, "hello: offers to listen")
+  t.check(text:lower():find "gist" == nil, "hello: names no outside source")
+
+  mood, text =
+    lines.plan { listened = false, clipped = 0, findings = {}, moves = 3, tracks = 3, notes = {} }
+  t.check(text:find "have not listened" ~= nil, "plan: before Listen there is no plan")
 
   mood, text = lines.plan {
     listened = true,
@@ -100,6 +79,7 @@ do
   }
   t.eq(mood, "clipped", "plan: a clipping master comes first")
   t.check(text:find "1705 samples hit" ~= nil, "plan: with the number of samples")
+  t.check(text:find "Shall I apply the plan%?$" ~= nil, "plan: the question comes last")
 
   mood, text = lines.plan {
     listened = true,
@@ -111,6 +91,7 @@ do
   }
   t.eq(mood, "idle", "plan: faults without clipping")
   t.check(text:find "It looks like Kick has a problem: mud" ~= nil, "plan: names the first fault")
+  t.check(text:find "Shall I apply it%?$" ~= nil, "plan: and asks to apply")
 
   mood, text =
     lines.plan { listened = true, clipped = 0, findings = {}, moves = 0, tracks = 0, notes = {} }
@@ -122,21 +103,53 @@ do
     findings = {},
     moves = 0,
     tracks = 0,
-    asking = { name = "Track 08", role = "Bass" },
+    asking = { name = "Track 08", role = "Bass", more = 0 },
     notes = { "A note." },
   }
   t.eq(mood, "asking", "plan: a weak role guess makes it ask")
-  t.check(text:find "Is Track 08 a bass%?" ~= nil, "plan: it asks about the track")
+  t.check(
+    text:find 'not sure what Track 08 is. My guess is "Bass"' ~= nil,
+    "plan: it names the guess"
+  )
   t.check(text:find "A note%." ~= nil, "plan: planner notes are passed on")
 
-  mood, text =
-    lines.plan { listened = false, clipped = 0, findings = {}, moves = 3, tracks = 3, notes = {} }
-  t.check(text:find "3 moves are on" ~= nil, "plan: before Listen it counts the filters")
+  mood, text = lines.plan {
+    listened = true,
+    clipped = 0,
+    findings = {},
+    moves = 0,
+    tracks = 0,
+    asking = { name = "Track 08", role = "Bass", more = 2 },
+    unknown = 11,
+    notes = {},
+  }
+  t.eq(mood, "asking", "plan: guesses make it ask")
+  t.check(
+    text:find "not sure what 14 tracks are" ~= nil,
+    "plan: guesses and unknown tracks are counted"
+  )
+  t.check(text:find "general rules" ~= nil, "plan: they get the general rules")
+  t.check(text:find "question mark shows my guess" ~= nil, "plan: and the guesses are pointed out")
+  t.check(text:find "Track 08" == nil, "plan: no single track is named")
 
-  mood = lines.complaint("Muddy", "Cut around 300 Hz.", 0)
-  t.eq(mood, "sorry", "complaint: nothing to switch on")
+  mood, text = lines.plan {
+    listened = true,
+    clipped = 0,
+    findings = {},
+    moves = 0,
+    tracks = 0,
+    unknown = 1,
+    notes = {},
+  }
+  t.eq(mood, "happy", "plan: an unknown track is not a question")
+  t.check(text:find "what one track is" ~= nil, "plan: one unknown track is singular")
+  t.check(text:find "question mark" == nil, "plan: without a guess there is no question mark")
+
+  mood, text = lines.complaint("Muddy", "Cut around 300 Hz.", 0)
+  t.eq(mood, "sorry", "complaint: nothing to add")
   mood, text = lines.complaint("Muddy", "Cut around 300 Hz.", 1)
-  t.check(text:find "1 move%." ~= nil, "complaint: one move is singular")
+  t.check(text:find "I added 1 change to the plan" ~= nil, "complaint: one change is singular")
+  t.check(text:lower():find "gist" == nil, "complaint: names no outside source")
 
   mood, text = lines.checked {
     lufs = -14.0,
@@ -180,9 +193,12 @@ do
     text:find "3 devices of mine are on 2 tracks" ~= nil,
     "applied: counts devices and tracks"
   )
-  t.check(text:find "1 move did not fit" ~= nil, "applied: reports dropped moves")
+  t.check(text:find "1 change did not fit" ~= nil, "applied: reports dropped changes")
+  t.check(text:find "Shall I check the result%?" ~= nil, "applied: offers the check")
   t.eq((lines.taken_back()), "sorry", "taken back: sorry")
-  t.eq((lines.not_understood()), "sorry", "not understood: sorry")
+  t.eq((lines.removed(0)), "asking", "removed: nothing to remove")
+  mood, text = lines.removed(3)
+  t.check(text:find "I removed 3 devices" ~= nil, "removed: counts the devices")
 end
 
 t.done()

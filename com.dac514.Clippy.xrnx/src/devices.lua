@@ -19,8 +19,8 @@ local plan_lib = require "src.plan"
 
 local M = {}
 
----Every device of Flat Top has a display name that starts with this.
-M.MARK = "FT "
+---Every device of Clippy has a display name that starts with this.
+M.MARK = "Clippy "
 
 local NATIVE = "Audio/Effects/Native/"
 
@@ -183,7 +183,7 @@ function M.build(track)
   if #dc > 0 then
     specs[#specs + 1] = {
       key = "dc",
-      name = M.MARK .. "DC",
+      name = M.MARK .. "DC filter",
       path = NATIVE .. "DC Offset",
       params = { { index = 1, value = 0 }, { index = 2, value = 1 } }, -- Auto DC: On
       moves = dc,
@@ -249,7 +249,7 @@ function M.build(track)
     local move = limit[1]
     specs[#specs + 1] = {
       key = "max",
-      name = M.MARK .. "Maximizer",
+      name = M.MARK .. "Limiter",
       path = NATIVE .. "Maximizer",
       params = {
         { index = 1, value = move.boost_db or 0, display = move.boost_db or 0 },

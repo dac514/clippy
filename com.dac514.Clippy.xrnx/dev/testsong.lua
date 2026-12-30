@@ -1,6 +1,6 @@
 --[[
   Development only: turns the current song into a small test song with known
-  faults, so that Flat Top has something to find.
+  faults, so that Clippy has something to find.
 
     just eval 'return require("dev.testsong").build()'
 
@@ -195,7 +195,7 @@ local LAYOUT = {
   { name = "Track 07", build = "pad", notes = { [1] = 36, [33] = 34 } },
 }
 
----Rebuild the current song as the Flat Top test song.
+---Rebuild the current song as the Clippy test song.
 ---@return string
 function M.build()
   local song = renoise.song()

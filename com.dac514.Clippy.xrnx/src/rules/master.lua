@@ -1,14 +1,13 @@
 --[[
-  Rules for the master track that are NOT in the gist. Pure: no `renoise.*`.
+  Clippy's rules for the master track. Pure: no `renoise.*`.
 
-  The gist has no loudness or limiter rules, so these are this tool's own:
-  a loudness target, a peak ceiling, and a check for DC offset. They are kept
-  apart from `src/rules/gist.lua` so that it stays a faithful copy of the gist.
+  A loudness target, a peak ceiling, and a check for DC offset. The mixing
+  rules for the other tracks are in `src/rules/mix.lua`.
 ]]
 
 local M = {}
 
-M.section = "Flat Top's master rules"
+M.section = "Clippy's master rules"
 
 ---@class LoudnessTarget
 ---@field id string

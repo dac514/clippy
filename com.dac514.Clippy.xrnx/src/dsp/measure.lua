@@ -451,6 +451,18 @@ function M.from_curve(curve, fields)
   return m
 end
 
+---The measurement of a track that plays nothing. Listen uses it for a track
+---without notes, which it does not render.
+---@return Measurement
+function M.silence()
+  return M.from_curve(
+    function()
+      return M.FLOOR_DB
+    end,
+    { peak_db = M.FLOOR_DB, rms_db = M.FLOOR_DB, lufs = M.FLOOR_DB, crest_db = 0, silent = true }
+  )
+end
+
 -- Questions about the spectrum -----------------------------------------------
 
 ---Index range of the bands whose centre lies in `lo`..`hi`.
