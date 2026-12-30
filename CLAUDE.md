@@ -51,7 +51,13 @@ first line; exit codes: 0 ok, 1 remote/Lua error, 2 usage, 3 cannot connect,
    change as working until `views` (and, for layout, a screenshot) shows it. Every action of
    the dialog is also a function of `APP.session`, for example
    `just eval 'return APP.session.listen()'`.
-5. `just check` again, then commit.
+5. Test a change of the dialog or of Listen on songs of different sizes, not on one song.
+   The demo songs in `/usr/local/share/renoise-3.5.5/Library/Songs/` cover the cases:
+   "Sunjammer - I Understand Now" has one track, "Phobium - Abrupt" has 18 tracks with groups
+   and sends, and "Slujr - No Limitations" has 33 tracks in groups four levels deep. Also
+   try a very long track name and a name with accents. Compare the per-track numbers:
+   tracks that all measure the same were not soloed.
+6. `just check` again, then commit.
 
 Eval helpers available as the global `dev`: `dev.dialog([name])`, `dev.view(id)`,
 `dev.set(id, value)` (assigning `.value` fires the control's notifier, the only way to
