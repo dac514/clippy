@@ -1,0 +1,293 @@
+--[[
+  Turns the moves of one track into native Renoise devices. Pure: no `renoise.*`.
+
+  The result is a list of device specs in chain order. `src/apply.lua` inserts
+  the devices and sets the parameters. Parameters are addressed by index,
+  because the EQ's parameter names change with the frequency.
+
+  The parameter numbers and curves come from a dump of Renoise 3.5.5 (API 6.2).
+  A spec can carry the expected display value of a parameter. Apply compares
+  it with what the device shows, and corrects the value when they differ, so a
+  curve that changes in a later Renoise version does not go unnoticed.
+]]
+
+local biquad = require "src.dsp.biquad"
+local plan_lib = require "src.plan"
+
+local M = {}
+
+---Every device of Flat Top has a display name that starts with this.
+M.MARK = "FT "
+
+local NATIVE = "Audio/Effects/Native/"
+
+---@class ParamSpec
+---@field index integer
+---@field value number Raw parameter value.
+---@field display number? What the device should show, in Hz, dB, ms or as a ratio.
+
+---@class DeviceSpec
+---@field key string
+---@field name string Display name, with the mark.
+---@field path string
+---@field params ParamSpec[]
+---@field moves Move[] The moves that this device carries out.
+
+M.EQ_BELLS = 8
+
+---@param track TrackPlan
+---@param device string
+---@return Move[]
+local function moves_for(track, device)
+  local out = {}
+  for _, move in ipairs(plan_lib.active(track)) do
+    if move.device == device then
+      out[#out + 1] = move
+    end
+  end
+  return out
+end
+
+---@param db number
+---@return number
+local function amplitude(db)
+  return 10 ^ (db / 20)
+end
+
+---Digital Filter cutoff: 20 Hz at 0, 20 kHz at 1, on a curve with base 100.
+---@param freq number
+---@return number
+function M.filter_cutoff(freq)
+  local x = 1 + 99 * (math.max(20, math.min(20000, freq)) - 20) / 19980
+  return math.log(x) / math.log(100)
+end
+
+---@param moves Move[]
+---@return DeviceSpec
+local function highpass(moves)
+  local freq = 0
+  for _, move in ipairs(moves) do
+    freq = math.max(freq, move.freq)
+  end
+  return {
+    key = "hp",
+    name = M.MARK .. "High-pass",
+    path = NATIVE .. "Digital Filter",
+    params = {
+      { index = 1, value = 3 }, -- Type: HighPass
+      { index = 2, value = M.filter_cutoff(freq), display = freq },
+      { index = 3, value = 0 }, -- Resonance
+    },
+    moves = moves,
+  }
+end
+
+---@param moves Move[]
+---@return DeviceSpec spec, Move[] dropped
+local function equalizer(moves)
+  local bells, low, high = {}, nil, nil
+  for _, move in ipairs(moves) do
+    if move.shape == "low_shelf" then
+      low = low or { freq = move.freq, gain = 0 }
+      low.gain = low.gain + move.gain
+    elseif move.shape == "high_shelf" then
+      high = high or { freq = move.freq, gain = 0 }
+      high.gain = high.gain + move.gain
+    else
+      bells[#bells + 1] = move
+    end
+  end
+  -- EQ 10 has eight bell bands. Keep the strongest moves when there are more.
+  local dropped = {}
+  if #bells > M.EQ_BELLS then
+    table.sort(bells, function(a, b)
+      return math.abs(a.gain) > math.abs(b.gain)
+    end)
+    for i = #bells, M.EQ_BELLS + 1, -1 do
+      dropped[#dropped + 1] = table.remove(bells, i)
+    end
+  end
+  table.sort(bells, function(a, b)
+    return a.freq < b.freq
+  end)
+  -- Parameters: gain 1-10, frequency 11-20, bandwidth 21-30. Band 1 is the low
+  -- shelf and band 10 the high shelf.
+  local params = {}
+  local function band(n, freq, gain, octaves)
+    params[#params + 1] = { index = n, value = gain }
+    if freq then
+      params[#params + 1] = { index = 10 + n, value = freq }
+    end
+    if octaves then
+      params[#params + 1] = { index = 20 + n, value = octaves }
+    end
+  end
+  band(1, low and low.freq, low and low.gain or 0, low and 1)
+  for n = 1, M.EQ_BELLS do
+    local move = bells[n]
+    if move then
+      local octaves = math.max(0.05, math.min(4, biquad.q_to_octaves(move.q or 1.4)))
+      band(n + 1, move.freq, move.gain, octaves)
+    else
+      band(n + 1, nil, 0, nil)
+    end
+  end
+  band(10, high and high.freq, high and high.gain or 0, high and 1)
+  return {
+    key = "eq",
+    name = M.MARK .. "EQ",
+    path = NATIVE .. "EQ 10",
+    params = params,
+    moves = moves,
+  },
+    dropped
+end
+
+---Bus Compressor. Ratio, attack and release are stored on curves.
+---@param move Move
+---@return DeviceSpec
+local function compressor(move)
+  local ratio = move.ratio or 4
+  local attack, release = move.attack_ms or 30, move.release_ms or 150
+  return {
+    key = "comp",
+    name = M.MARK .. "Compressor",
+    path = NATIVE .. "Bus Compressor",
+    params = {
+      { index = 1, value = move.threshold_db or -12, display = move.threshold_db or -12 },
+      { index = 2, value = (1 - 1 / ratio) / 0.95, display = ratio },
+      { index = 3, value = math.sqrt(math.max(0, attack - 0.1) / 999.9), display = attack },
+      { index = 4, value = math.sqrt(math.max(0, release - 1) / 1999), display = release },
+      { index = 5, value = move.makeup_db or 0 },
+    },
+    moves = { move },
+  }
+end
+
+---The device specs for one track, in the order of the signal chain.
+---@param track TrackPlan
+---@return DeviceSpec[] specs, Move[] dropped Moves that did not fit into the EQ.
+function M.build(track)
+  local specs, dropped = {}, {}
+
+  local dc = moves_for(track, "dc")
+  if #dc > 0 then
+    specs[#specs + 1] = {
+      key = "dc",
+      name = M.MARK .. "DC",
+      path = NATIVE .. "DC Offset",
+      params = { { index = 1, value = 0 }, { index = 2, value = 1 } }, -- Auto DC: On
+      moves = dc,
+    }
+  end
+
+  local filters = moves_for(track, "filter")
+  if #filters > 0 then
+    specs[#specs + 1] = highpass(filters)
+  end
+
+  local eq = moves_for(track, "eq")
+  if #eq > 0 then
+    specs[#specs + 1], dropped = equalizer(eq)
+  end
+
+  local compress = moves_for(track, "compressor")
+  if #compress > 0 then
+    specs[#specs + 1] = compressor(compress[1])
+  end
+
+  local stereo = moves_for(track, "stereo")
+  if #stereo > 0 then
+    specs[#specs + 1] = {
+      key = "mono",
+      name = M.MARK .. "Mono",
+      path = NATIVE .. "Stereo Expander",
+      params = { { index = 1, value = 0 }, { index = 2, value = 0 } }, -- Expand: Mono
+      moves = stereo,
+    }
+  end
+
+  local reverb = moves_for(track, "reverb")
+  if #reverb > 0 then
+    local move = reverb[1]
+    specs[#specs + 1] = {
+      key = "room",
+      name = M.MARK .. "Room",
+      path = NATIVE .. "Reverb",
+      params = {
+        { index = 1, value = amplitude(move.wet_db or -18), display = move.wet_db or -18 },
+        { index = 2, value = move.room or 0.15 },
+        { index = 5, value = 1 }, -- Dry Mix: 0 dB
+      },
+      moves = reverb,
+    }
+  end
+
+  local trim = moves_for(track, "gainer")
+  if #trim > 0 then
+    local move = trim[1]
+    specs[#specs + 1] = {
+      key = "trim",
+      name = M.MARK .. "Trim",
+      path = NATIVE .. "Gainer",
+      params = { { index = 1, value = amplitude(move.gain_db or 0), display = move.gain_db or 0 } },
+      moves = trim,
+    }
+  end
+
+  local limit = moves_for(track, "maximizer")
+  if #limit > 0 then
+    local move = limit[1]
+    specs[#specs + 1] = {
+      key = "max",
+      name = M.MARK .. "Maximizer",
+      path = NATIVE .. "Maximizer",
+      params = {
+        { index = 1, value = move.boost_db or 0, display = move.boost_db or 0 },
+        { index = 5, value = move.ceiling_db or 0, display = move.ceiling_db or 0 },
+      },
+      moves = limit,
+    }
+  end
+
+  return specs, dropped
+end
+
+---@param name string
+---@return boolean
+function M.is_owned(name)
+  return name:sub(1, #M.MARK) == M.MARK
+end
+
+---Read the number that a device shows: "0.46 kHz" gives 460, "-INF dB" gives
+---minus infinity, and text such as "Mono" gives nil.
+---@param text string
+---@return number?
+function M.parse_display(text)
+  if text:find "%-INF" then
+    return -math.huge
+  end
+  local number, unit = text:match "^%s*([%+%-]?[%d%.]+)%s*(%a*)"
+  local value = tonumber(number)
+  if not value then
+    return nil
+  end
+  if unit and unit:lower() == "khz" then
+    value = value * 1000
+  end
+  return value
+end
+
+---True when a shown value is close enough to the wanted one.
+---@param shown number?
+---@param wanted number
+---@return boolean
+function M.display_matches(shown, wanted)
+  if not shown then
+    return true -- nothing to compare with
+  end
+  local tolerance = math.max(0.06, math.abs(wanted) * 0.06)
+  return math.abs(shown - wanted) <= tolerance
+end
+
+return M

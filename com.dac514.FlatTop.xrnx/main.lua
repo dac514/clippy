@@ -27,8 +27,8 @@ package.path = bundle_path .. "?.lua;" .. bundle_path .. "?/init.lua;" .. packag
 -- Preferences: created once per tool load; Renoise persists them as
 -- preferences.xml inside the tool folder.
 if not renoise.tool().preferences then
-  renoise.tool().preferences = renoise.Document.create "MyToolPreferences" {
-    greeting = "Hello from My Tool",
+  renoise.tool().preferences = renoise.Document.create "FlatTopPreferences" {
+    greeting = "Hello from Flat Top",
   }
 end
 
