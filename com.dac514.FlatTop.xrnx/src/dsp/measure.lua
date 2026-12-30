@@ -533,22 +533,42 @@ end
 
 ---The band between `lo` and `hi` that stands out most above its surroundings.
 ---The surroundings are the bands up to two thirds of an octave away, without
----the band's direct neighbours.
+---the nearest neighbours.
+---
+---`smooth` averages each band with that many neighbours on each side first.
+---Use it for pitched sounds: the harmonics of a played note are single narrow
+---lines, and a real resonance is wider. With smoothing, a single line counts
+---for little and a resonance still shows.
 ---@param m Measurement
 ---@param lo number
 ---@param hi number
+---@param smooth integer? Default 0.
 ---@return number? freq, number prominence in dB
-function M.peak(m, lo, hi)
+function M.peak(m, lo, hi, smooth)
   local first, last = band_range(m, lo, hi)
-  local reach = floor(M.BANDS_PER_OCTAVE * 2 / 3)
+  smooth = smooth or 0
+  local values = m.db
+  if smooth > 0 then
+    values = {}
+    for i = 1, #m.db do
+      local sum, count = 0, 0
+      for j = max(1, i - smooth), min(#m.db, i + smooth) do
+        sum = sum + m.db[j]
+        count = count + 1
+      end
+      values[i] = sum / count
+    end
+  end
+  local gap = 2 + smooth
+  local reach = floor(M.BANDS_PER_OCTAVE * 2 / 3) + smooth
   local best_freq, best = nil, -math.huge
   local around = {}
   for i = first, last do
     local count = 0
     for j = i - reach, i + reach do
-      if abs(j - i) > 2 and m.db[j] then
+      if abs(j - i) > gap and values[j] then
         count = count + 1
-        around[count] = m.db[j]
+        around[count] = values[j]
       end
     end
     if count > 0 then
@@ -557,7 +577,7 @@ function M.peak(m, lo, hi)
       end
       table.sort(around)
       local median = around[floor((count + 1) / 2)]
-      local prominence = m.db[i] - median
+      local prominence = values[i] - median
       if prominence > best then
         best_freq, best = m.freqs[i], prominence
       end

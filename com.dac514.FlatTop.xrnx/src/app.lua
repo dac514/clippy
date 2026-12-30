@@ -18,10 +18,13 @@
 local App = {}
 
 ---@class FlatTopPreferences : renoise.Document.DocumentNode
----@field greeting renoise.Document.ObservableString
+---@field boldness renoise.Document.ObservableString
+---@field target renoise.Document.ObservableString
+---@field range renoise.Document.ObservableString
 
 App.name = "Flat Top"
 App.menu_entry = "Main Menu:Tools:" .. App.name .. "..."
+App.track_menu_entries = { "Mixer:" .. App.name .. "...", "DSP Chain:" .. App.name .. "..." }
 App.keybinding = "Global:Tools:Show " .. App.name
 
 ---@class AppDialogEntry
@@ -135,6 +138,20 @@ function reg.timer(fn, interval_ms)
   table.insert(reg.timers, fn)
 end
 
+---Stop a timer that `reg.timer` started.
+---@param fn function
+function reg.stop_timer(fn)
+  local tool = renoise.tool()
+  if tool:has_timer(fn) then
+    tool:remove_timer(fn)
+  end
+  for i = #reg.timers, 1, -1 do
+    if reg.timers[i] == fn then
+      table.remove(reg.timers, i)
+    end
+  end
+end
+
 -- Deferral -------------------------------------------------------------------
 
 ---@type fun()[]
@@ -188,6 +205,12 @@ function App.close_dialogs()
   end
 end
 
+---The working session (src/session.lua). `just eval` reaches it as `APP.session`.
+App.session = require "src.session"
+
+-- True after another song was loaded: the next dialog starts from nothing.
+local forget_session = false
+
 ---Show the main dialog, creating it if needed.
 function App.show_dialog()
   local existing = App.dialogs.main
@@ -195,29 +218,57 @@ function App.show_dialog()
     existing.dialog:show()
     return
   end
+  local song = renoise.song()
+  if not song then
+    renoise.app():show_status "Flat Top needs a song."
+    return
+  end
+  local session = App.session
+  local prefs = App.prefs()
+  session.state.boldness = prefs.boldness.value
+  session.state.target = prefs.target.value
+  session.state.range = prefs.range.value
+  session.state.selected = song.selected_track_index
+  session.on_change = nil
+  session.refresh(forget_session)
+  forget_session = false
   local ui = require "src.ui"
   local vb, root = ui.build(App)
   local dialog = renoise.app():show_custom_dialog(App.name, root)
   App.register_dialog("main", dialog, vb, root)
 end
 
+---Another song was loaded: stop what is running and close the dialog.
+local function on_new_document()
+  App.session.on_change = nil
+  pcall(App.session.cancel)
+  forget_session = true
+  App.close_dialogs()
+end
+
 -- Lifecycle ------------------------------------------------------------------
 
 function App.start()
+  require("src.listen").setup(reg.timer, reg.stop_timer)
   reg.menu {
     name = App.menu_entry,
     invoke = App.guard(App.show_dialog),
   }
+  for _, name in ipairs(App.track_menu_entries) do
+    reg.menu { name = name, invoke = App.guard(App.show_dialog) }
+  end
   reg.key {
     name = App.keybinding,
     invoke = App.guard(App.show_dialog),
   }
   -- Close dialogs when the song changes so no view keeps stale song references.
-  reg.notifier(renoise.tool().app_new_document_observable, App.close_dialogs)
+  reg.notifier(renoise.tool().app_new_document_observable, on_new_document)
   App.log "started"
 end
 
 function App.stop()
+  App.session.on_change = nil
+  pcall(App.session.cancel) -- a running Listen restores the solo states
   App.close_dialogs()
   local tool = renoise.tool()
   for _, name in ipairs(reg.menus) do

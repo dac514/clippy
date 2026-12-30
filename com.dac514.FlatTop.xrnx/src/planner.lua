@@ -27,6 +27,10 @@ M.BOLDNESS = { gentle = 0.6, book = 1.0, bold = 1.4 }
 
 -- A narrow peak must stand this far above its surroundings to count as a resonance.
 local RESONANCE_DB = 8
+-- On pitched sounds the spectrum is smoothed before peaks are looked for, so a
+-- peak is lower there and the bar is lower too.
+local PITCHED_SMOOTH = 2
+local PITCHED_PEAK_DB = 5
 -- At most this many tracks may boost below 150 Hz ("do not boost the bass on too many tracks").
 local LOW_BOOST_TRACKS = 2
 local LOW_BOOST_BELOW_HZ = 150
@@ -144,11 +148,17 @@ end
 
 ---Decide whether a fault rule applies. Returns the move, or nil when the
 ---measurement shows no fault.
+---
+---`pitched` is true for everything but drums. On a pitched sound, a narrow
+---line in the spectrum is usually a note that was played, not a resonance.
+---So a rule about a broad excess never turns into a narrow cut there, and
+---peak rules look at a smoothed spectrum.
 ---@param rule Rule
 ---@param section string
 ---@param m Measurement?
+---@param pitched boolean
 ---@return Move?
-local function evaluate_fault(rule, section, m)
+local function evaluate_fault(rule, section, m, pitched)
   local move = base_move(rule, section)
   if not m then
     if rule.book then
@@ -165,13 +175,16 @@ local function evaluate_fault(rule, section, m)
   local detect = rule.detect
   if detect == "excess" or detect == "peak" then
     local lo, hi = span(rule)
-    local peak_freq, prominence = measure.peak(m, lo, hi)
+    local peak_freq, prominence = measure.peak(m, lo, hi, pitched and PITCHED_SMOOTH or 0)
     local bump = (detect == "excess") and measure.bump(m, lo, hi) or -math.huge
     local narrow = (detect == "peak") and rule.threshold or RESONANCE_DB
+    if pitched then
+      narrow = (detect == "peak") and math.min(narrow, PITCHED_PEAK_DB) or math.huge
+    end
     if peak_freq and prominence >= narrow and prominence >= bump + 3 then
       move.freq = peak_freq
-      move.gain = -clamp(prominence * 0.4, 2, 6)
-      move.q = math.max(rule.q or 1.4, 3)
+      move.gain = -clamp(prominence * (pitched and 0.6 or 0.4), 2, 6)
+      move.q = math.max(rule.q or 1.4, pitched and 2 or 3)
       move.evidence = ("A peak at %s stands %.0f dB above its surroundings."):format(
         hz(peak_freq),
         prominence
@@ -263,6 +276,22 @@ local function in_scope(complaint, problem, track, role)
   return problem.scope == "mix"
 end
 
+---True when `track` is a member of the group `group_index`, at any depth.
+---@param info SongInfo
+---@param track SongTrack
+---@param group_index integer
+---@return boolean
+function M.is_inside(info, track, group_index)
+  local parent = track.parent
+  while parent do
+    if parent == group_index then
+      return true
+    end
+    parent = info.tracks[parent] and info.tracks[parent].parent
+  end
+  return false
+end
+
 ---Build a plan.
 ---@param info SongInfo
 ---@param opts PlannerOptions
@@ -285,7 +314,7 @@ function M.build(info, opts)
       { track = track.index, name = track.name, type = track.type, role = role, moves = {} }
     for _, rule in ipairs(entry.rules) do
       if rule.kind == "fault" then
-        local move = evaluate_fault(rule, entry.section, m)
+        local move = evaluate_fault(rule, entry.section, m, not roles_lib.is_drum(role))
         if move then
           track_plan.moves[#track_plan.moves + 1] = move
         end
@@ -349,6 +378,34 @@ function M.build(info, opts)
             )
             local moves = by_index[track.index].moves
             moves[#moves + 1] = move
+          end
+        end
+      end
+    end
+  end
+
+  -- A group or the master hears the faults of its members. When a member
+  -- already gets a cut, the same cut one level up would count twice.
+  for _, track in ipairs(info.tracks) do
+    if track.type == "group" or track.type == "master" then
+      for _, move in ipairs(by_index[track.index].moves) do
+        if move.on and move.kind == "fault" and move.device == "eq" and move.gain < 0 then
+          for _, other in ipairs(info.tracks) do
+            local inside = other.index ~= track.index
+              and (track.type == "master" or M.is_inside(info, other, track.index))
+            if inside and move.on then
+              for _, theirs in ipairs(by_index[other.index].moves) do
+                local same_place = theirs.on
+                  and theirs.device == "eq"
+                  and theirs.gain < 0
+                  and math.abs(math.log(theirs.freq / move.freq)) < math.log(2) / 3
+                if same_place then
+                  move.on = false
+                  move.note = ("%s already gets this cut."):format(other.name)
+                  break
+                end
+              end
+            end
           end
         end
       end

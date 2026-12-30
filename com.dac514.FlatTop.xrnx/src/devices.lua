@@ -6,6 +6,9 @@
   because the EQ's parameter names change with the frequency.
 
   The parameter numbers and curves come from a dump of Renoise 3.5.5 (API 6.2).
+  The EQ and the filter were also measured there: EQ 10's bandwidth is in
+  octaves, its band 1 is a low shelf and its band 10 a high shelf, and all of
+  them follow the model in src/dsp/biquad.lua within 0.8 dB.
   A spec can carry the expected display value of a parameter. Apply compares
   it with what the device shows, and corrects the value when they differ, so a
   curve that changes in a later Renoise version does not go unnoticed.
@@ -54,6 +57,12 @@ local function amplitude(db)
   return 10 ^ (db / 20)
 end
 
+---Digital Filter resonance for a flat 12 dB per octave high-pass. Measured in
+---Renoise 3.5.5: at 12.5% the filter is 3 dB down at its cutoff and follows
+---the model in src/dsp/biquad.lua within 0.5 dB. At 0% it also dulls two
+---octaves above the cutoff, and from 25% on it adds a bump.
+M.FILTER_RESONANCE = 0.125
+
 ---Digital Filter cutoff: 20 Hz at 0, 20 kHz at 1, on a curve with base 100.
 ---@param freq number
 ---@return number
@@ -76,7 +85,7 @@ local function highpass(moves)
     params = {
       { index = 1, value = 3 }, -- Type: HighPass
       { index = 2, value = M.filter_cutoff(freq), display = freq },
-      { index = 3, value = 0 }, -- Resonance
+      { index = 3, value = M.FILTER_RESONANCE },
     },
     moves = moves,
   }

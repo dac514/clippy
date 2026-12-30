@@ -474,6 +474,56 @@ do -- A narrow resonance is cut narrow, at its own frequency.
   t.check(mud.q >= 3, "resonance: the cut is narrow")
 end
 
+do -- On a pitched sound, a single narrow line is a played note, not a fault.
+  local note = measure.from_curve(function(freq)
+    return (math.abs(freq - 431) < 12) and -10 or -30
+  end)
+  local plan = planner.build(info, { roles = role_map, measurements = { [4] = note } })
+  t.eq(maybe(tp(plan, 4).moves, "mud"), nil, "pitched: one loud note in the mud range is not mud")
+
+  -- A resonance is wider than one note: it still shows after smoothing.
+  local formant = measure.from_curve(function(freq)
+    local distance = math.abs(math.log(freq / 3000) / math.log(2))
+    return -30 + 14 * math.exp(-(distance / 0.16) ^ 2)
+  end)
+  local harsh = planner.build(info, { roles = role_map, measurements = { [3] = formant } })
+  local cut = find(tp(harsh, 3).moves, "harsh")
+  t.check(cut.on and cut.gain < 0, "pitched: a wide peak at 3 kHz on a vocal is harshness")
+  near(cut.freq, 3000, 300, "pitched: the cut sits on it")
+  local line = measure.from_curve(function(freq)
+    return (math.abs(freq - 3044) < 60) and -16 or -30
+  end)
+  local none = planner.build(info, { roles = role_map, measurements = { [3] = line } })
+  t.eq(
+    maybe(tp(none, 3).moves, "harsh"),
+    nil,
+    "pitched: a single harmonic at 3 kHz is not harshness"
+  )
+end
+
+do -- A group does not repeat the cut that a member already gets.
+  local grouped = {
+    bpm = 120,
+    tracks = {
+      track(1, "Kick", nil, { parent = 2, depth = 1 }),
+      track(2, "Drums", "group"),
+      track(3, "Mst", "master"),
+    },
+  }
+  local ringing = measure.from_curve(function(freq)
+    return (math.abs(freq - 322) < 10) and -14 or -30
+  end)
+  local plan = planner.build(grouped, {
+    roles = { "kick", "drums", "master" },
+    measurements = { ringing, ringing, spectrum() },
+  })
+  t.check(find(tp(plan, 1).moves, "mud").on, "group: the kick gets its cut")
+  local repeated = find(tp(plan, 2).moves, "mud")
+  t.check(not repeated.on and repeated.note ~= nil, "group: the drum group does not cut again")
+  t.check(planner.is_inside(grouped, grouped.tracks[1], 2), "is_inside: a member")
+  t.check(not planner.is_inside(grouped, grouped.tracks[3], 2), "is_inside: not a member")
+end
+
 -- Master rules ----------------------------------------------------------------
 
 do
@@ -593,6 +643,7 @@ do
   near(param(eq, 1).value, 0, 1e-9, "eq: no low shelf means band 1 is flat")
   near(param(specs[1], 1).value, 3, 1e-9, "filter: type is high-pass")
   near(param(specs[1], 2).display, 60, 1e-9, "filter: the cutoff is checked against the display")
+  near(param(specs[1], 3).value, 0.125, 1e-9, "filter: the resonance that measures flat")
   near(devices.filter_cutoff(20), 0, 1e-9, "filter: 20 Hz is the bottom of the curve")
   near(devices.filter_cutoff(20000), 1, 1e-9, "filter: 20 kHz is the top")
   near(devices.filter_cutoff(1840), 0.5, 0.01, "filter: the curve matches the dump at its middle")

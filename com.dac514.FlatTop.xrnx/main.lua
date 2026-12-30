@@ -28,7 +28,9 @@ package.path = bundle_path .. "?.lua;" .. bundle_path .. "?/init.lua;" .. packag
 -- preferences.xml inside the tool folder.
 if not renoise.tool().preferences then
   renoise.tool().preferences = renoise.Document.create "FlatTopPreferences" {
-    greeting = "Hello from Flat Top",
+    boldness = "book", -- "gentle", "book" or "bold"
+    target = "streaming", -- loudness target id, see src/rules/master.lua
+    range = "song", -- what Listen renders: "song" or "pattern"
   }
 end
 

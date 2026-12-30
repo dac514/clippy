@@ -397,19 +397,9 @@ M.roles = {
         book = true,
         text = "Remove everything below 60 Hz with a high-pass filter.",
       },
-      {
-        id = "boom",
-        label = "Boominess",
-        kind = "fault",
-        shape = "bell",
-        detect = "excess",
-        threshold = 4,
-        range = { 180, 260 },
-        freq = 220,
-        gain = -3,
-        q = 2,
-        text = "Boominess is at 200 to 240 Hz.",
-      },
+      wish("boom", "Less boom", 220, -3, 2, "Boominess is at 200 to 240 Hz.", {
+        range = { 200, 240 },
+      }),
       mud({ 250, 500 }, 300, MUD_AREA),
       {
         id = "harsh",
