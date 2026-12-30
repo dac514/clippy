@@ -163,7 +163,7 @@ M.generic = {
   }),
   bass_room = wish(
     "bass_room",
-    "Room for the bass",
+    "Bass room",
     600,
     -2,
     1.0,
@@ -172,7 +172,7 @@ M.generic = {
   ),
   vocal_room = wish(
     "vocal_room",
-    "Room for the vocal",
+    "Vocal room",
     2500,
     -2.5,
     1.0,
@@ -486,17 +486,9 @@ M.roles = {
         q = 4,
         text = "Harshness is at 2 kHz.",
       },
-      wish(
-        "higher",
-        "Push the image higher",
-        2000,
-        -1.5,
-        1.0,
-        "Cut a small amount around 1 to 3 kHz.",
-        {
-          range = { 1000, 3000 },
-        }
-      ),
+      wish("higher", "Image higher", 2000, -1.5, 1.0, "Cut a small amount around 1 to 3 kHz.", {
+        range = { 1000, 3000 },
+      }),
       wish("presence", "Presence", 5000, 1.5, 1.4, "Boost a small amount around 5 kHz."),
       wish(
         "definition",
@@ -837,7 +829,7 @@ M.problems = {
   },
   {
     id = "buried",
-    label = "Does not stand out",
+    label = "Lost in the mix",
     scope = "track",
     text = "Boost in 1 to 3 kHz.",
     generic = { "standout" },

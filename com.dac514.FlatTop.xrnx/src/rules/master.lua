@@ -92,8 +92,9 @@ function M.moves(m, opts)
     source,
     opts.target_lufs
   )
+  local limiter_evidence = evidence
   if m.clipped > 0 then
-    evidence = evidence .. (" The master clips: %d samples are at full scale."):format(m.clipped)
+    limiter_evidence = ("The master clips: %d samples are at full scale."):format(m.clipped)
   end
   if wanted < -0.5 then
     moves[#moves + 1] = {
@@ -118,7 +119,7 @@ function M.moves(m, opts)
     label = "Loudness",
     rule = M.section,
     reason = ("Bring the mix to the loudness target and keep peaks under %g dB."):format(ceiling),
-    evidence = evidence,
+    evidence = limiter_evidence,
   }
   return moves
 end

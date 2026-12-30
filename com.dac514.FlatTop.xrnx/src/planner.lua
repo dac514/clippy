@@ -80,6 +80,7 @@ local function base_move(rule, section)
     label = rule.label,
     rule = (rule.section or section) .. " / " .. rule.label,
     reason = rule.text,
+    wish = rule.kind == "wish",
   }
   if rule.shape == "highpass" then
     move.device, move.shape, move.freq = "filter", "highpass", rule.freq
@@ -101,8 +102,10 @@ end
 ---@param move Move
 ---@param rule Rule
 ---@param m Measurement?
+---@param pitched boolean On a pitched sound the loudest region counts, not one note.
 ---@return boolean usable
-local function fit_to_measurement(move, rule, m)
+local function fit_to_measurement(move, rule, m, pitched)
+  local smooth = pitched and PITCHED_SMOOTH or 0
   if move.device == "compressor" then
     if not m or m.silent then
       move.disabled = "Listen first. The threshold depends on the level of the track."
@@ -130,17 +133,16 @@ local function fit_to_measurement(move, rule, m)
       return false
     end
     if rule.range and move.shape == "bell" then
-      move.freq = measure.strongest(m, lo, hi) or move.freq
+      move.freq = measure.strongest(m, lo, hi, smooth) or move.freq
     end
     return true
   end
-  -- A cut: aim at the strongest point of the range.
+  -- A cut: aim at what stands out in the range. When nothing does, the
+  -- gist's own frequency is the best starting point.
   if m and not m.silent and rule.range and move.shape == "bell" then
-    local peak_freq, prominence = measure.peak(m, lo, hi)
+    local peak_freq, prominence = measure.peak(m, lo, hi, smooth)
     if peak_freq and prominence >= 3 then
       move.freq = peak_freq
-    else
-      move.freq = measure.strongest(m, lo, hi) or move.freq
     end
   end
   return true
@@ -241,11 +243,12 @@ end
 ---@param section string
 ---@param m Measurement?
 ---@param problem Problem
+---@return Move
 local function force_rule(track, rule, section, m, problem)
   local move = find_move(track.moves, rule.id)
   if not move then
     move = base_move(rule, section)
-    fit_to_measurement(move, rule, m)
+    fit_to_measurement(move, rule, m, not roles_lib.is_drum(track.role))
     track.moves[#track.moves + 1] = move
   end
   move.kind = "complaint"
@@ -253,6 +256,7 @@ local function force_rule(track, rule, section, m, problem)
   if not move.disabled then
     move.on = true
   end
+  return move
 end
 
 ---True when a complaint applies to this track.
@@ -320,7 +324,7 @@ function M.build(info, opts)
         end
       else
         local move = base_move(rule, entry.section)
-        fit_to_measurement(move, rule, m)
+        fit_to_measurement(move, rule, m, not roles_lib.is_drum(role))
         track_plan.moves[#track_plan.moves + 1] = move
       end
     end
@@ -350,15 +354,18 @@ function M.build(info, opts)
   end
 
   -- 2. Between tracks: an instrument that is as loud as the vocal in 1 to 5 kHz.
-  if measurements then
-    local vocal ---@type Measurement?
-    for _, track in ipairs(info.tracks) do
-      local m = measurements[track.index]
-      if opts.roles[track.index] == "vocal" and m and not m.silent then
-        vocal = m
-        break
-      end
+  -- Where the vocal is strongest in that range is where others make room.
+  local vocal ---@type Measurement?
+  local vocal_presence ---@type number?
+  for _, track in ipairs(info.tracks) do
+    local m = measurements and measurements[track.index]
+    if opts.roles[track.index] == "vocal" and m and not m.silent then
+      vocal = m
+      vocal_presence = measure.strongest(m, 1000, 5000, PITCHED_SMOOTH)
+      break
     end
+  end
+  if measurements then
     if vocal then
       local rule = gist.generic.vocal_room
       local vocal_level = measure.level(vocal, 1000, 5000)
@@ -371,41 +378,13 @@ function M.build(info, opts)
           if level >= vocal_level - 3 then
             local move = base_move(rule, "Tips for the whole mix")
             move.kind, move.on = "fault", true
-            move.freq = measure.strongest(vocal, 1000, 5000) or move.freq
+            move.freq = vocal_presence or move.freq
             move.evidence = ("In 1 to 5 kHz this track is at %.0f dB and the vocal is at %.0f dB."):format(
               level,
               vocal_level
             )
             local moves = by_index[track.index].moves
             moves[#moves + 1] = move
-          end
-        end
-      end
-    end
-  end
-
-  -- A group or the master hears the faults of its members. When a member
-  -- already gets a cut, the same cut one level up would count twice.
-  for _, track in ipairs(info.tracks) do
-    if track.type == "group" or track.type == "master" then
-      for _, move in ipairs(by_index[track.index].moves) do
-        if move.on and move.kind == "fault" and move.device == "eq" and move.gain < 0 then
-          for _, other in ipairs(info.tracks) do
-            local inside = other.index ~= track.index
-              and (track.type == "master" or M.is_inside(info, other, track.index))
-            if inside and move.on then
-              for _, theirs in ipairs(by_index[other.index].moves) do
-                local same_place = theirs.on
-                  and theirs.device == "eq"
-                  and theirs.gain < 0
-                  and math.abs(math.log(theirs.freq / move.freq)) < math.log(2) / 3
-                if same_place then
-                  move.on = false
-                  move.note = ("%s already gets this cut."):format(other.name)
-                  break
-                end
-              end
-            end
           end
         end
       end
@@ -461,7 +440,10 @@ function M.build(info, opts)
                 wanted = false
               end
               if wanted then
-                force_rule(track_plan, rule, "Tips for the whole mix", m, problem)
+                local move = force_rule(track_plan, rule, "Tips for the whole mix", m, problem)
+                if id == "vocal_room" and vocal_presence then
+                  move.freq = vocal_presence
+                end
                 touched = true
               end
             end
@@ -472,6 +454,35 @@ function M.build(info, opts)
         plan.notes[#plan.notes + 1] = ('The gist has no "%s" rule for these tracks.'):format(
           problem.label
         )
+      end
+    end
+  end
+
+  -- A group or the master hears the faults of its members. When a member
+  -- already gets a cut, the same cut one level up would count twice.
+  for _, track in ipairs(info.tracks) do
+    if track.type == "group" or track.type == "master" then
+      for _, move in ipairs(by_index[track.index].moves) do
+        local automatic = move.kind == "fault" or move.kind == "complaint"
+        if move.on and automatic and move.device == "eq" and move.gain < 0 then
+          for _, other in ipairs(info.tracks) do
+            local inside = other.index ~= track.index
+              and (track.type == "master" or M.is_inside(info, other, track.index))
+            if inside and move.on then
+              for _, theirs in ipairs(by_index[other.index].moves) do
+                local same_place = theirs.on
+                  and theirs.device == "eq"
+                  and theirs.gain < 0
+                  and math.abs(math.log(theirs.freq / move.freq)) < math.log(2) / 3
+                if same_place then
+                  move.on = false
+                  move.note = ("%s already gets this cut."):format(other.name)
+                  break
+                end
+              end
+            end
+          end
+        end
       end
     end
   end

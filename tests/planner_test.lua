@@ -524,6 +524,62 @@ do -- A group does not repeat the cut that a member already gets.
   t.check(not planner.is_inside(grouped, grouped.tracks[3], 2), "is_inside: not a member")
 end
 
+do -- A complaint does not make a group repeat a member's cut either.
+  local grouped = {
+    bpm = 120,
+    tracks = {
+      track(1, "Kick", nil, { parent = 2, depth = 1 }),
+      track(2, "Drums", "group"),
+      track(3, "Mst", "master"),
+    },
+  }
+  local plan = planner.build(grouped, {
+    roles = { "kick", "drums", "master" },
+    measurements = { spectrum(), spectrum(), spectrum() },
+    complaints = { { problem = "muddy" } },
+  })
+  t.check(find(tp(plan, 1).moves, "mud").on, "complaint and group: the kick is cut")
+  t.check(not find(tp(plan, 2).moves, "mud").on, "complaint and group: the group is not cut again")
+  near(
+    find(tp(plan, 1).moves, "mud").freq,
+    300,
+    1,
+    "cut: with nothing standing out, the gist's frequency is used"
+  )
+  local again = planner.build(grouped, {
+    roles = { "kick", "drums", "master" },
+    measurements = { spectrum(), spectrum(), spectrum() },
+    complaints = { { problem = "muddy" } },
+    switches = { [2] = { mud = true } },
+  })
+  t.check(
+    find(tp(again, 2).moves, "mud").on,
+    "complaint and group: the user can still switch it on"
+  )
+end
+
+do -- Others make room where the vocal is strongest, not where they are.
+  local vocal = measure.from_curve(function(freq)
+    local distance = math.abs(math.log(freq / 2400) / math.log(2))
+    return -30 + 10 * math.exp(-(distance / 0.4) ^ 2)
+  end)
+  local guitar = measure.from_curve(function(freq)
+    local distance = math.abs(math.log(freq / 1200) / math.log(2))
+    return -30 + 10 * math.exp(-(distance / 0.4) ^ 2)
+  end)
+  local plan = planner.build(info, {
+    roles = role_map,
+    measurements = { [3] = vocal, [4] = guitar },
+    complaints = { { problem = "vocals_hidden" } },
+  })
+  near(
+    find(tp(plan, 4).moves, "vocal_room").freq,
+    2400,
+    250,
+    "vocal room: the cut sits on the vocal's presence"
+  )
+end
+
 -- Master rules ----------------------------------------------------------------
 
 do

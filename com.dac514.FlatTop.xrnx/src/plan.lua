@@ -39,6 +39,7 @@ local M = {}
 ---@field device "eq"|"filter"|"compressor"|"maximizer"|"gainer"|"dc"|"stereo"|"reverb"
 ---@field on boolean
 ---@field disabled string? When set, the move cannot be switched on. The text says why.
+---@field wish boolean? True for a taste move. The dialog lists it under Wishes.
 ---@field label string
 ---@field rule string Where the rule comes from, for example "Kick drum / Mud".
 ---@field reason string The advice, as a sentence.

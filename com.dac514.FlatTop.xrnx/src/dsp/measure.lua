@@ -531,6 +531,26 @@ function M.bump(m, lo, hi)
   return inside - outside
 end
 
+---Band levels, each averaged with `reach` neighbours on both sides.
+---@param m Measurement
+---@param reach integer
+---@return number[]
+local function smoothed(m, reach)
+  if reach <= 0 then
+    return m.db
+  end
+  local values = {}
+  for i = 1, #m.db do
+    local sum, count = 0, 0
+    for j = max(1, i - reach), min(#m.db, i + reach) do
+      sum = sum + m.db[j]
+      count = count + 1
+    end
+    values[i] = sum / count
+  end
+  return values
+end
+
 ---The band between `lo` and `hi` that stands out most above its surroundings.
 ---The surroundings are the bands up to two thirds of an octave away, without
 ---the nearest neighbours.
@@ -547,18 +567,7 @@ end
 function M.peak(m, lo, hi, smooth)
   local first, last = band_range(m, lo, hi)
   smooth = smooth or 0
-  local values = m.db
-  if smooth > 0 then
-    values = {}
-    for i = 1, #m.db do
-      local sum, count = 0, 0
-      for j = max(1, i - smooth), min(#m.db, i + smooth) do
-        sum = sum + m.db[j]
-        count = count + 1
-      end
-      values[i] = sum / count
-    end
-  end
+  local values = smoothed(m, smooth)
   local gap = 2 + smooth
   local reach = floor(M.BANDS_PER_OCTAVE * 2 / 3) + smooth
   local best_freq, best = nil, -math.huge
@@ -589,17 +598,20 @@ function M.peak(m, lo, hi, smooth)
   return best_freq, best
 end
 
----Centre of the loudest band between `lo` and `hi`.
+---Centre of the loudest band between `lo` and `hi`. With `smooth`, the
+---loudest region counts, and not a single note that happens to be loud.
 ---@param m Measurement
 ---@param lo number
 ---@param hi number
+---@param smooth integer? Default 0.
 ---@return number? freq, number level
-function M.strongest(m, lo, hi)
+function M.strongest(m, lo, hi, smooth)
   local first, last = band_range(m, lo, hi)
+  local values = smoothed(m, smooth or 0)
   local best_freq, best = nil, -math.huge
   for i = first, last do
-    if m.db[i] > best then
-      best_freq, best = m.freqs[i], m.db[i]
+    if values[i] > best then
+      best_freq, best = m.freqs[i], values[i]
     end
   end
   return best_freq, best
