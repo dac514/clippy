@@ -337,6 +337,29 @@ function M.set_range(range)
   changed()
 end
 
+---True when the song still has the tracks that the plan was made for. When it
+---does not, the session starts over and says so.
+---@return boolean
+local function in_sync()
+  local info = S.info
+  local tracks = song().tracks
+  local same = info ~= nil and #info.tracks == #tracks
+  if same then
+    for index, track in ipairs(assert(info).tracks) do
+      if track.name ~= tracks[index].name then
+        same = false
+        break
+      end
+    end
+  end
+  if not same then
+    M.refresh(true)
+    say(lines.problem "The tracks of the song changed, so I started over. Press Listen again.")
+    changed()
+  end
+  return same
+end
+
 ---The tracks that Listen renders with solo: every sequencer and group track.
 ---@return integer[]
 local function listen_tracks()
@@ -397,7 +420,7 @@ end
 ---Put the plan into the song.
 ---@return ApplyReport?
 function M.apply()
-  if S.busy or not S.plan then
+  if S.busy or not S.plan or not in_sync() then
     return nil
   end
   local moves = plan_lib.count(S.plan)
@@ -421,7 +444,7 @@ end
 ---over at most `MAX_PASSES` passes.
 ---@return boolean started
 function M.check()
-  if S.busy then
+  if S.busy or not in_sync() then
     return false
   end
   if not S.measurements then

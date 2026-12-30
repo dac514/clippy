@@ -10,6 +10,15 @@ local biquad = require "src.dsp.biquad"
 
 local M = {}
 
+---@param freq number
+---@return string
+local function hz(freq)
+  if freq >= 1000 then
+    return ("%g kHz"):format(freq / 1000)
+  end
+  return ("%d Hz"):format(freq)
+end
+
 M.LOW_HZ, M.HIGH_HZ = 40, 14000
 -- Bands with less gain than this are left out.
 M.MIN_DB = 0.5
@@ -197,11 +206,11 @@ function M.moves(mix, reference, max_gain)
   for n, band in ipairs(M.fit(freqs, difference, usable, max_gain or 6)) do
     local where
     if band.shape == "low_shelf" then
-      where = ("below %d Hz"):format(band.freq)
+      where = "below " .. hz(band.freq)
     elseif band.shape == "high_shelf" then
-      where = ("above %d kHz"):format(band.freq / 1000)
+      where = "above " .. hz(band.freq)
     else
-      where = ("around %d Hz"):format(band.freq)
+      where = "around " .. hz(band.freq)
     end
     moves[#moves + 1] = {
       id = "match" .. n,

@@ -90,7 +90,7 @@ local reg = {
   menus = {},
   ---@type string[]
   keys = {},
-  ---@type { observable: renoise.Document.Observable, fn: function }[]
+  ---@type { observable: renoise.Document.Observable|renoise.Document.ObservableList, fn: function }[]
   notifiers = {},
   ---@type function[]
   timers = {},
@@ -117,7 +117,7 @@ function reg.key(binding)
   table.insert(reg.keys, binding.name)
 end
 
----@param observable renoise.Document.Observable
+---@param observable renoise.Document.Observable|renoise.Document.ObservableList
 ---@param fn function
 function reg.notifier(observable, fn)
   if observable:has_notifier(fn) then
@@ -211,6 +211,22 @@ App.session = require "src.session"
 -- True after another song was loaded: the next dialog starts from nothing.
 local forget_session = false
 
+---Tracks were added, removed or moved. The plan and the measurements belong
+---to track numbers that no longer fit, so the session starts over.
+local function resync()
+  local entry = App.dialogs.main
+  if entry and entry.dialog.visible and renoise.song() then
+    App.session.refresh(true)
+  else
+    forget_session = true
+  end
+end
+
+-- `tracks_observable` fires during the edit, so the work is deferred.
+local function on_tracks_changed()
+  App.defer(resync)
+end
+
 ---Show the main dialog, creating it if needed.
 function App.show_dialog()
   local existing = App.dialogs.main
@@ -232,6 +248,7 @@ function App.show_dialog()
   session.on_change = nil
   session.refresh(forget_session)
   forget_session = false
+  reg.notifier(song.tracks_observable, on_tracks_changed)
   local ui = require "src.ui"
   local vb, root = ui.build(App)
   local dialog = renoise.app():show_custom_dialog(App.name, root)

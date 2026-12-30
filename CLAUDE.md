@@ -5,8 +5,9 @@ command-line tooling to format, type-check, install, reload and inspect it while
 
 ## What you are working on
 
-- The tool is the single `*.xrnx/` folder in the repo root
-  (`com.dac514.FlatTop.xrnx/` until `just init` renames it). Everything else is tooling.
+- The tool is **Flat Top**, a mix and master assistant. It is the single `*.xrnx/` folder in
+  the repo root (`com.dac514.FlatTop.xrnx/`). Everything else is tooling. Read "How Flat Top
+  works" below before changing it.
 - Lua dialect: **LuaJIT** = Lua 5.1 syntax (`unpack`, `loadstring`, `setfenv`;
   `bit` is built in; no `goto`, no `//`, no integer subtype).
 - Renoise API version **6.2** (Renoise 3.5). The API reference is vendored in
@@ -46,8 +47,10 @@ first line; exit codes: 0 ok, 1 remote/Lua error, 2 usage, 3 cannot connect,
 2. `just check`, and `just test` when a pure module or a test changed. Fix everything they report before reloading.
 3. `just reload`. `just reload-soft` is faster for `src/`-only edits, within the limits in the table.
 4. Verify inside the running Renoise: `just eval 'APP.show_dialog()'`, `just views`,
-   `just eval 'dev.set("greeting", "x")'`, `just log`, `just screenshot`. Do not report a GUI
-   change as working until `views` (and, for layout, a screenshot) shows it.
+   `just eval 'dev.set("move_1_on", false)'`, `just log`, `just screenshot`. Do not report a GUI
+   change as working until `views` (and, for layout, a screenshot) shows it. Every action of
+   the dialog is also a function of `APP.session`, for example
+   `just eval 'return APP.session.listen()'`.
 5. `just check` again, then commit.
 
 Eval helpers available as the global `dev`: `dev.dialog([name])`, `dev.view(id)`,
@@ -88,11 +91,39 @@ docs/renoise/                 vendored xrnx guide pages (start/, guide/)
 <Id>.xrnx/cover.png           optional renoise.com cover (600x350), with thumbnail.png (120x45)
 <Id>.xrnx/main.lua            thin entry: package.path, preferences, APP = require "src.app", APP.start(), dev bridge
 <Id>.xrnx/src/app.lua         App.start/stop, App.reg (menu/key/notifier/timer), App.register_dialog, App.guard, App.defer
-<Id>.xrnx/src/ui.lua          ViewBuilder dialog; returns (vb, root)
-<Id>.xrnx/src/labels.lua      pure Lua (no renoise.*): the dialog's label strings; the unit-tested example
+<Id>.xrnx/src/session.lua     the state and every action (listen, apply, check, take back); `APP.session`
+<Id>.xrnx/src/ui.lua          ViewBuilder dialog; returns (vb, root). src/ui/: the mascot and curve canvases
+<Id>.xrnx/src/song_reader.lua, listen.lua, apply.lua   the other modules that touch `renoise.*`
+<Id>.xrnx/src/rules/          pure: gist.lua (the tips as data), master.lua (loudness rules, not in the tips)
+<Id>.xrnx/src/dsp/            pure: wav.lua, fft.lua, measure.lua, biquad.lua, match.lua
+<Id>.xrnx/src/planner.lua, plan.lua, devices.lua, roles.lua, complaints.lua, lines.lua, mascot_shape.lua   pure
 tests/helper.lua              test helpers for tests/*_test.lua
 <Id>.xrnx/dev/                dev bridge (bridge.lua, commands.lua, serialize.lua, home_port.lua); never shipped
+<Id>.xrnx/dev/testsong.lua    builds a test song with known faults: `just eval 'return require("dev.testsong").build()'`
 ```
+
+## How Flat Top works
+
+The flow is read, guess roles, listen, plan, show, apply, check. `README.md` has the map of
+modules. These rules hold the design together:
+
+- **One plan format** (`src/plan.lua`). The planner returns plain data. The dialog shows it,
+  `devices.lua` turns it into device specs, and `apply.lua` puts them into the song.
+- **Faults are measured, wishes are picked.** A fault move is on when a measurement proves
+  it. A wish move is off until the user ticks it. A complaint switches on the rules that the
+  tips list for that problem. Without measurements the plan holds only filters.
+- **Ownership.** Flat Top inserts and edits only devices whose display name starts with
+  `FT ` (`devices.MARK`). It never touches other devices. A second Apply updates in place.
+- **Take it back** restores the tool's own record of its devices. It must not depend on
+  Renoise's undo history.
+- **The tips stay faithful.** `src/rules/gist.lua` holds only what the gist says. Where it
+  gives no number, the comment says that the value is this tool's reading. Rules that are
+  not in the gist go to `src/rules/master.lua`.
+- **Pitched and unpitched.** On drums a narrow spectral peak is a resonance. On anything
+  else it is usually a played note, so peak rules use a smoothed spectrum there.
+- **No double cuts.** A group or the master does not repeat a cut that a member gets.
+- After changing a device adapter, measure it: apply the move, run Check, and compare the
+  measured change with the plan. This is how the filter resonance bug was found.
 
 ## Hard constraints
 
@@ -102,7 +133,7 @@ tests/helper.lua              test helpers for tests/*_test.lua
   and `package` strips it. `tests/` lives outside the bundle and is never shipped.
 - The bridge binds `127.0.0.1`. A non-loopback bind (`dev/bind`) requires the token in
   `dev/.token`; `install` writes both on WSL.
-- Logic worth unit-testing goes in a pure module (like `src/labels.lua`): no `renoise.*`
+- Logic worth unit-testing goes in a pure module (like `src/planner.lua`): no `renoise.*`
   and no Renoise additions to the Lua stdlib (`table.find`, `oprint`, ...), because
   `just test` runs under plain LuaJIT where those do not exist. `src/app.lua` and
   `src/ui.lua` are not testable that way; keep them thin and push logic into pure modules.
@@ -197,6 +228,32 @@ tests/helper.lua              test helpers for tests/*_test.lua
   on a Renoise that is already up, so they never show it: only a fresh Renoise start does.
   Keep `App.start` to menus, key bindings and `renoise.tool()` observables; register
   `renoise.app()` observables when a dialog first opens (in `App.show_dialog`).
+
+- Solo works through the mute states and is exclusive. Soloing a track leaves it on with its
+  group and the sends that it feeds, and switches every other track off. Setting
+  `solo_state` on one track changes the derived `solo_state` of others, so read each state
+  just before you change it. Un-soloing unmutes every track, so save and restore
+  `mute_state` yourself. The master has no mute state.
+- A soloed track still runs through the devices of its group and of the master. A soloed
+  send still carries the tracks that feed it.
+- `Song:render` blocks for about 1.7 seconds before it returns, and its callback runs only
+  on success. Its output is clipped at 0 dBFS even at 32 bit float. `os.tmpname "wav"`
+  gives a temp path that Renoise cleans up.
+- Changes made from the dev bridge or from a timer were sometimes not recorded in Renoise's
+  undo history (`can_undo()` stayed false). The cause was not found. When they were
+  recorded, one `describe_undo` plus many changes in one callback was a single undo step.
+- Device parameters are addressed by index, because EQ parameter names contain the
+  frequency. EQ 10: gain 1-10, frequency 11-20 in Hz, bandwidth 21-30 in octaves. Band 1 is a
+  low shelf and band 10 a high shelf. Digital Filter: type 3 is high-pass, and resonance
+  0.125 gives the flat 12 dB per octave response. At 0 it also dulls two octaves above the
+  cutoff. `src/devices.lua` has the curves of the other devices.
+- Reading a global that was never assigned raises an error inside Renoise. Use
+  `rawget(_G, "NAME")` in `just eval` scripts.
+- Redrawing a small canvas nine times a second costs no measurable CPU.
+- A `vb:text` grows with its text and widens the dialog, whatever `width` says. Cut long
+  texts and put the full text in the tooltip. Hidden views take no space, so a row that
+  must keep its place stays visible with empty text.
+- Renoise renames a track with a default name ("Track 06") when its index changes.
 
 ## Git
 

@@ -1,23 +1,41 @@
-# ReSlop
+# Flat Top
 
-Build Renoise tools with a coding assistant doing the typing.
+Flat Top is a mix and master assistant for [Renoise](https://www.renoise.com). It measures
+your song, tells you what it finds, and proposes chains of native devices that fix it. You
+see the plan before anything changes, and you can take it back.
 
-Renoise tools are small Lua scripts (`.xrnx` files) that add menus, dialogs and
-new tricks to [Renoise](https://www.renoise.com). ReSlop is a starter kit for
-making them. You get a little tool that already works, the complete Renoise API
-reference in a form your editor and coding assistants can read, and a bridge
-that lets an assistant run code inside your running Renoise, inspect your
-dialogs and reload your tool without you lifting a finger.
+The rules come from a collection of
+[music production tips](https://gist.github.com/dac514/b8edec8dc61ffec787586380ef5074dc).
+Flat Top needs no internet connection and no AI service. The repository is named `clippy`
+after the idea that started it: a cheesy assistant, but for mixing.
 
-Yes, the name is a joke. The tools you make with it don't have to be.
+The user guide is [`com.dac514.FlatTop.xrnx/README.md`](com.dac514.FlatTop.xrnx/README.md).
 
-Questions or ideas? There is a
-[thread on the Renoise forum](https://forum.renoise.com/t/reslop-a-template-to-build-claude-code-tools/79678).
+## How it works
+
+```
+Read     src/song_reader.lua   tracks, groups, device chains, instrument names
+Guess    src/roles.lua         what each track is: kick, bass, vocal ...
+Listen   src/listen.lua        render the master and each track, then measure (src/dsp/)
+Plan     src/planner.lua       rules (src/rules/) + measurements -> a plan (src/plan.lua)
+Show     src/ui.lua            the dialog, the spectrum and EQ curve, the mascot
+Apply    src/apply.lua         the plan as native devices (src/devices.lua), and Take it back
+Check    src/session.lua       render again and compare, and set the limiter to the target
+```
+
+Everything except the modules that touch Renoise is plain Lua with unit tests
+(`just test`). The plan is plain data, so another planner can produce it later.
+
+`dev/testsong.lua` builds a small song with known faults:
+`just eval 'return require("dev.testsong").build()'`. Run it on an empty song only.
 
 ## What's in the box
 
+This project was made from the [ReSlop](https://github.com/dac514/reslop) starter kit. The
+rest of this page is the kit's guide to the tooling.
+
 ```
-<Id>.xrnx/            your tool: manifest.xml, main.lua, src/ (logic and dialog), dev/ (the bridge)
+com.dac514.FlatTop.xrnx/   the tool: manifest.xml, main.lua, src/, dev/ (the bridge)
 scripts/renoise.py    one small Python script that does all the chores below
 justfile              short names for the chores, so you can type `just reload`
 tests/                unit tests that run without Renoise (`just test`)
@@ -30,13 +48,6 @@ UPGRADING.md          bring later kit fixes into a project made from an older Re
 .github/workflows/    checks on every push; a release with the .xrnx on every tag
 .vscode/              VS Code: recommended extensions (Lua, StyLua, just) and format on save
 ```
-
-The example tool adds *Tools → Flat Top...* to Renoise's menu. Its dialog shows
-the song name, a live BPM read-out, a track count that follows the song, a text
-field that remembers what you type, and a button. It is small on purpose: it
-shows the patterns, then gets out of the way. The label text lives in a plain
-Lua module with a unit test next to it, so you can see how to test logic
-without a running Renoise.
 
 ## Doing it by hand
 
