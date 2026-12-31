@@ -6,6 +6,8 @@ Clippy is a mix and master assistant for [Renoise](https://www.renoise.com). It 
 your song, tells you what it finds, and shows a plan of native devices that fix it. You see
 the plan before anything changes, and you can take it back.
 
+[Watch the two-minute demo on YouTube](https://youtu.be/7po10GUJrb8).
+
 ![Clippy shows its plan for a song whose master clips](docs/images/plan.png)
 
 ## The idea

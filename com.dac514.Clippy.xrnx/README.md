@@ -4,6 +4,8 @@ Clippy is a mix and master assistant for Renoise. It listens to your song, tells
 it finds, and shows a plan of native devices that fix it. You see the plan before anything
 changes, and you can take it back.
 
+[Watch the two-minute demo on YouTube](https://youtu.be/7po10GUJrb8).
+
 Clippy knows where to cut or boost on each kind of instrument, how to compress drums, and
 what makes a mix muddy, boxy or harsh. It needs no internet connection and no AI service.
 
