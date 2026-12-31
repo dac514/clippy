@@ -2,7 +2,7 @@
 <RenoiseScriptingTool doc_version="0">
   <ApiVersion>6.2</ApiVersion>
   <Id>com.dac514.Clippy</Id>
-  <Version>1.10</Version>
+  <Version>1.11</Version>
   <Author>Dac Chartrand [dac.chartrand@gmail.com]</Author>
   <Name>Clippy</Name>
   <Category>Mixing, Analysis</Category>
