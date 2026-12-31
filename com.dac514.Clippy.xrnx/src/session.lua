@@ -548,14 +548,14 @@ local function color_problems()
   end
 end
 
----The moves that are on, as a set of texts.
+---The moves that are on, each with the track that it is on.
 ---@param plan Plan
----@return table<string, boolean>
+---@return table<string, integer>
 local function moves_on(plan)
   local out = {}
   for _, track in ipairs(plan.tracks) do
     for _, move in ipairs(plan_lib.active(track)) do
-      out[track.track .. " " .. move.id] = true
+      out[track.track .. " " .. move.id] = track.track
     end
   end
   return out
@@ -563,21 +563,31 @@ end
 
 ---What a problem changed, compared with the moves that were on before.
 ---@param id string Problem id.
----@param before table<string, boolean>
+---@param before table<string, integer>
 ---@return ComplaintResult
 local function result_of(id, before)
   local plan = assert(S.plan)
   local now = moves_on(plan)
-  local added, removed = 0, 0
-  for key in pairs(now) do
-    added = added + (before[key] and 0 or 1)
+  local function missing(from, other)
+    local n, on = 0, {}
+    for key, track in pairs(from) do
+      if not other[key] then
+        n, on[track] = n + 1, true
+      end
+    end
+    return n, on
   end
-  for key in pairs(before) do
-    removed = removed + (now[key] and 0 or 1)
-  end
+  local added, gained = missing(now, before)
+  local removed, lost = missing(before, now)
+  -- The names belong to the number in the same sentence. The plan may have had the
+  -- right change on other tracks already: those are named only when nothing changed.
+  local rows = board.rows(assert(S.info), plan)
+  local where = added > 0 and gained or removed > 0 and lost or nil
   local names = {}
-  for i, row in ipairs(board.touched(board.rows(assert(S.info), plan), plan, id)) do
-    names[i] = row.name
+  for _, row in ipairs(where and rows or board.touched(rows, plan, id)) do
+    if not where or where[row.track] then
+      names[#names + 1] = row.name
+    end
   end
   return { added = added, removed = removed, tracks = names }
 end
