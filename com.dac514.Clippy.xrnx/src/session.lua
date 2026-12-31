@@ -212,6 +212,16 @@ local function forget_check()
   S.after, S.comparisons = nil, {}
 end
 
+---A comparison by ear is over: switch on again what it switched off. A single
+---device that is off was switched off by the user, and stays off. When all of
+---several devices are off, the song was saved in the middle of a comparison.
+local function end_comparison()
+  local count, bypassed = apply.count(song())
+  if next(S.silenced) or (count > 1 and count == bypassed) then
+    apply.switch_on(song(), S.silenced)
+  end
+end
+
 ---@param a SongInfo
 ---@param b SongInfo
 ---@return boolean
@@ -787,7 +797,7 @@ function M.apply()
     changed()
     return nil
   end
-  apply.switch_on(song(), S.silenced) -- a comparison by ear is over
+  end_comparison()
   local report
   report, S.written = apply.apply(song(), S.plan, S.written, knowledge())
   hand.settle(S.edits)
@@ -807,6 +817,7 @@ function M.check()
     return false
   end
   solo.finish(song())
+  end_comparison()
   M.sync()
   if not S.measurements then
     say(lines.problem "Let me listen first, so that I have something to compare with.")
@@ -922,7 +933,7 @@ function M.take_back()
   if S.busy then
     return
   end
-  apply.switch_on(song(), S.silenced)
+  end_comparison()
   M.sync()
   local done, reason, keep = apply.take_back(song())
   if done then
@@ -944,7 +955,7 @@ function M.remove_all()
   if S.busy then
     return
   end
-  apply.switch_on(song(), S.silenced)
+  end_comparison()
   M.sync()
   local removed = apply.remove_all(song(), knowledge())
   forget_check()

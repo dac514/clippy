@@ -279,6 +279,39 @@ do -- The user drags a band and then undoes that.
   t.check(next(s.edits) == nil, "undone drag: no edit is left")
 end
 
+do -- Automation moves a band by itself.
+  local s = applied()
+  local n = band_of(s, "clang")
+  local eq = assert(device(s, 1, EQ))
+  eq.automated, eq.values[n] = { [n] = true }, -2
+  local events, changed = sync(s)
+  t.check(#events == 0 and not changed, "automated band: it is not an edit")
+  t.check(not pending(s), "automated band: and nothing is pending")
+  eq.automated = nil
+  sync(s)
+  t.eq(
+    assert(move(s, 1, "clang")).gain,
+    -2,
+    "automated band: without it, the value that is left counts"
+  )
+end
+
+do -- Two devices on one track never share an id.
+  local s = applied()
+  s.written, s.edits = {}, {}
+  sync(s)
+  local ids = {}
+  for id in pairs(s.edits[1]) do
+    ids[#ids + 1] = id
+  end
+  t.eq(#ids, 2, "ids: one for each device")
+  hand.reset(s.written, s.edits, 1, "yours_1")
+  local eq = assert(device(s, 1, EQ))
+  eq.values[8], eq.values[18] = 4, 5000
+  sync(s)
+  t.check(s.edits[1].yours_3 ~= nil, "ids: a new one is not one that was used before")
+end
+
 do -- The user makes Clippy's band flat.
   local s = applied()
   assert(device(s, 1, EQ)).values[band_of(s, "clang")] = 0

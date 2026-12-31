@@ -39,7 +39,7 @@ local M = {}
 ---@field first integer? The first position in the sequence to render. With `last`, it replaces
 ---what `range` would choose. Check uses this to render what Listen rendered.
 ---@field last integer?
----@field with_devices boolean true keeps Clippy's devices active (for the check after Apply).
+---@field with_devices boolean true keeps Clippy's devices as they are (for the check after Apply). false switches them off.
 ---@field on_progress fun(done: integer, total: integer, name: string, track: integer?)?
 ---@field on_done fun(measurements: table<integer, Measurement>?, problem: string?)
 
@@ -272,7 +272,9 @@ local function start_job()
     end
   end
   for _, entry in ipairs(current.owned) do
+    -- A device that the user switched off is not a part of the song's sound.
     local on = current.opts.with_devices
+      and entry.active
       and (job.track == nil or entry.track == job.track or is_member(song, entry.track, job.track))
     if entry.device.is_active ~= on then
       entry.device.is_active = on

@@ -66,12 +66,14 @@ end
 
 ---An id for a move of the user's own that is not in use on the track.
 ---@param edits table<string, HandEdit>
----@param written WrittenDevice
+---@param records table<string, WrittenDevice> Of the whole track.
 ---@return string
-local function new_id(edits, written)
+local function new_id(edits, records)
   local used = {}
-  for _, id in ipairs(written.moves) do
-    used[id] = true
+  for _, record in pairs(records) do
+    for _, id in ipairs(record.moves) do
+      used[id] = true
+    end
   end
   local n = 1
   while edits["yours_" .. n] or used["yours_" .. n] do
@@ -106,17 +108,31 @@ local function alike(a, b, indices)
   return true
 end
 
----Look at one EQ. Only the bands that moved since the last look count.
+---@param device SongDevice
+---@param indices integer[]
+---@return boolean
+local function any_automated(device, indices)
+  for _, index in ipairs(indices) do
+    if device.automated and device.automated[index] then
+      return true
+    end
+  end
+  return false
+end
+
+---Look at one EQ. Only the bands that moved since the last look count. The
+---song itself moves an automated band, so that one is left out.
 ---@param device SongDevice
 ---@param written WrittenDevice
 ---@param edits table<string, HandEdit>
+---@param records table<string, WrittenDevice> Of the whole track.
 ---@return boolean changed
-local function sync_eq(device, written, edits)
+local function sync_eq(device, written, edits, records)
   local values, seen = assert(device.values), written.seen
   local changed = false
   for band = 1, devices.EQ_BANDS do
     local params = band_params(band)
-    if not alike(values, seen, params) then
+    if not any_automated(device, params) and not alike(values, seen, params) then
       local found = devices.read_band(values, band)
       local flat = math.abs(found.gain) < devices.FLAT_DB
       local ids = written.bands[band]
@@ -124,7 +140,7 @@ local function sync_eq(device, written, edits)
         -- No move of Clippy sits here. A flat band is not a change that
         -- anybody can hear, so it only counts once it has some gain.
         if not flat then
-          local id = new_id(edits, written)
+          local id = new_id(edits, records)
           written.bands[band] = { id }
           written.moves[#written.moves + 1] = id
           edits[id] = { device = "eq", fields = found }
@@ -161,8 +177,9 @@ end
 ---@param device SongDevice
 ---@param written WrittenDevice
 ---@param edits table<string, HandEdit>
+---@param _ table<string, WrittenDevice>
 ---@return boolean changed
-local function sync_device(device, written, edits)
+local function sync_device(device, written, edits, _)
   local values, seen = assert(device.values), written.seen
   local automated = device.automated or {}
   local moved = false
@@ -211,8 +228,9 @@ end
 ---counts as the user's own, so that nothing gets overwritten.
 ---@param device SongDevice
 ---@param edits table<string, HandEdit>
+---@param records table<string, WrittenDevice> Of the whole track.
 ---@return WrittenDevice
-local function adopt(device, edits)
+local function adopt(device, edits, records)
   local key = devices.key_of(device.display_name)
   local values = assert(device.values)
   ---@type WrittenDevice
@@ -230,14 +248,14 @@ local function adopt(device, edits)
     for band = 1, devices.EQ_BANDS do
       local found = devices.read_band(values, band)
       if math.abs(found.gain) >= devices.FLAT_DB then
-        local id = new_id(edits, written)
+        local id = new_id(edits, records)
         edits[id] = { device = "eq", fields = found }
         written.bands[band], written.edited[id] = { id }, true
         written.moves[#written.moves + 1] = id
       end
     end
   else
-    local id = new_id(edits, written)
+    local id = new_id(edits, records)
     edits[id] = {
       device = devices.MOVE_DEVICE[key],
       fields = devices.read(key, values),
@@ -267,7 +285,7 @@ function M.sync(info, written, edits)
     for name, device in pairs(owned) do
       local record = records[name]
       if not record then
-        records[name] = adopt(device, mine)
+        records[name] = adopt(device, mine, records)
         changed = true
       else
         if record.gone then
@@ -286,11 +304,16 @@ function M.sync(info, written, edits)
           events[#events + 1] = { track = index, name = name, kind = "back" }
         end
         local look = record.key == "eq" and sync_eq or sync_device
-        if look(device, record, mine) then
+        if look(device, record, mine, records) then
           changed = true
           events[#events + 1] = { track = index, name = name, kind = "changed" }
         end
-        record.seen = M.copy(assert(device.values))
+        for param, value in ipairs(device.values) do
+          -- When the automation is taken out, the value that is left counts.
+          if not (device.automated and device.automated[param]) then
+            record.seen[param] = value
+          end
+        end
       end
     end
     for name, record in pairs(records) do
@@ -339,7 +362,9 @@ function M.was_undone(info, present, earlier)
           return false
         end
         for index, value in ipairs(device.values) do
-          if record.seen[index] and not devices.near(value, record.seen[index]) then
+          local moves_itself = device.automated and device.automated[index]
+          local before = record.seen[index]
+          if before and not moves_itself and not devices.near(value, before) then
             return false
           end
         end
