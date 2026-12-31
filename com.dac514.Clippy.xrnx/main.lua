@@ -30,7 +30,7 @@ if not renoise.tool().preferences then
   renoise.tool().preferences = renoise.Document.create "ClippyPreferences" {
     boldness = "normal", -- "gentle", "normal" or "bold"
     target = "streaming", -- loudness target id, see src/rules/master.lua
-    range = "song", -- what Listen renders: "song" or "pattern"
+    range = "busy", -- what Listen renders: "busy", "song" or "pattern"
   }
 end
 

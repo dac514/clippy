@@ -145,6 +145,30 @@ do
   t.check(text:find "what one track is" ~= nil, "plan: one unknown track is singular")
   t.check(text:find "question mark" == nil, "plan: without a guess there is no question mark")
 
+  -- Which part of the song was listened to.
+  t.eq(lines.heard("song", 1, 62, 62), nil, "heard: the whole song needs no sentence")
+  t.eq(lines.heard("busy", 1, 3, 3), nil, "heard: a short song that was heard whole needs none")
+  t.eq(
+    lines.heard("busy", 30, 39, 62),
+    "I listened to the busiest part, positions 30 to 39 of 62.",
+    "heard: the busiest part"
+  )
+  t.eq(
+    lines.heard("pattern", 9, 9, 22),
+    "I listened to one pattern, at position 9 of 22.",
+    "heard: one pattern"
+  )
+  mood, text = lines.plan {
+    listened = true,
+    clipped = 0,
+    findings = {},
+    moves = 0,
+    tracks = 0,
+    heard = lines.heard("busy", 30, 39, 62),
+    notes = {},
+  }
+  t.check(text:find "^I listened to the busiest part" ~= nil, "plan: it starts with what was heard")
+
   mood, text = lines.complaint("Muddy", "Cut around 300 Hz.", 0)
   t.eq(mood, "sorry", "complaint: nothing to add")
   mood, text = lines.complaint("Muddy", "Cut around 300 Hz.", 1)

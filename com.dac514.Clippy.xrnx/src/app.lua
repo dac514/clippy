@@ -258,7 +258,8 @@ function App.show_dialog()
   local boldness = prefs.boldness.value
   session.state.boldness = (boldness == "gentle" or boldness == "bold") and boldness or "normal"
   session.state.target = prefs.target.value
-  session.state.range = prefs.range.value
+  local range = prefs.range.value
+  session.state.range = (range == "song" or range == "pattern") and range or "busy"
   session.state.selected = song.selected_track_index
   session.on_change = nil
   session.refresh(forget_session)

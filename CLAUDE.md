@@ -104,6 +104,7 @@ docs/renoise/                 vendored xrnx guide pages (start/, guide/)
 <Id>.xrnx/src/dsp/            pure: wav.lua, fft.lua, measure.lua, biquad.lua, match.lua
 <Id>.xrnx/src/planner.lua, plan.lua, devices.lua, roles.lua   pure: from rules to a plan
 <Id>.xrnx/src/flow.lua, board.lua, lines.lua, mascot_shape.lua, text.lua   pure: what the dialog shows
+<Id>.xrnx/src/window.lua      pure: the busiest stretch of a song, which Listen renders
 tests/helper.lua              test helpers for tests/*_test.lua
 <Id>.xrnx/dev/                dev bridge (bridge.lua, commands.lua, serialize.lua, home_port.lua); never shipped
 <Id>.xrnx/dev/testsong.lua    builds a test song with known faults: `just eval 'return require("dev.testsong").build()'`
@@ -135,6 +136,10 @@ modules. These rules hold the design together:
 - **The plan is a picture.** `src/board.lua` turns the song and the plan into rows of
   blocks, and `src/ui/board.lua` draws them on one canvas with text views on top. Lists
   that used to be rows of buttons (problems, wishes) are popups.
+- **What Listen renders.** By default it is the busiest stretch of the song
+  (`src/window.lua`): one run of positions in the sequence, about 30 seconds long, in which
+  the most different tracks play. It is one run because every separate render stalls
+  Renoise. Check renders the same positions as the Listen before it (`S.listened`).
 - **A problem has one clear scope.** Problems with the whole mix are picked at the top.
   Problems with one track and the wishes are picked in that track's own list. There is no
   free text input: without a language model it understood too little to be worth its place.

@@ -29,8 +29,8 @@ local M = {}
 ---@field complaints Complaint[]
 ---@field boldness "gentle"|"normal"|"bold"
 ---@field target string Id of a loudness target.
----@field range "song"|"pattern" What the next Listen renders.
----@field listened { range: "song"|"pattern", sequence: integer }? What the last Listen rendered. Check renders the same.
+---@field range "song"|"busy"|"pattern" What the next Listen renders.
+---@field listened { range: "song"|"busy"|"pattern", first: integer, last: integer, total: integer }? What the last Listen rendered, as positions in the sequence. Check renders the same.
 ---@field reference Measurement?
 ---@field reference_name string?
 ---@field correction number
@@ -50,7 +50,7 @@ local S = {
   complaints = {},
   boldness = "normal",
   target = "streaming",
-  range = "song",
+  range = "busy",
   correction = 0,
   passes = 0,
   selected = 1,
@@ -190,6 +190,9 @@ local function summary()
     tracks = tracks,
     asking = asking,
     unknown = unknown,
+    heard = S.listened
+        and lines.heard(S.listened.range, S.listened.first, S.listened.last, S.listened.total)
+      or nil,
     notes = plan.notes,
   }
 end
@@ -345,7 +348,7 @@ function M.set_target(id)
   changed()
 end
 
----@param range "song"|"pattern"
+---@param range "song"|"busy"|"pattern"
 function M.set_range(range)
   S.range = range
   changed()
@@ -398,12 +401,11 @@ function M.listen()
     return false
   end
   S.busy = "listening"
-  local heard = { range = S.range, sequence = song().selected_sequence_index }
-  local started, reason = listen.start(song(), {
+  local heard = { range = S.range, first = 0, last = 0, total = 0 }
+  local started, reason, first, last = listen.start(song(), {
     tracks = listen_tracks(),
     master = index,
     range = heard.range,
-    sequence = heard.sequence,
     with_devices = false,
     on_progress = function(done, total, name, track)
       S.progress = { done = done, total = total, track = track or index }
@@ -427,7 +429,16 @@ function M.listen()
       changed()
     end,
   })
-  if not started then
+  if started then
+    heard.first, heard.last = first or 1, last or 1
+    heard.total = #song().sequencer.pattern_sequence
+    if heard.range == "busy" then
+      -- Show in Renoise's sequencer which part it is.
+      pcall(function()
+        song().sequencer.selection_range = { heard.first, heard.last }
+      end)
+    end
+  else
     S.busy, S.progress = nil, nil
     say(lines.problem(reason or "Listening could not start."))
   end
@@ -476,12 +487,13 @@ function M.check()
   end
   S.busy = "checking"
   -- The check renders what Listen rendered, so that the two can be compared.
-  local heard = S.listened or { range = S.range, sequence = song().selected_sequence_index }
+  local heard = S.listened
   local started, reason = listen.start(song(), {
     tracks = listen_tracks(),
     master = index,
-    range = heard.range,
-    sequence = heard.sequence,
+    range = heard and heard.range or S.range,
+    first = heard and heard.first or nil,
+    last = heard and heard.last or nil,
     with_devices = true,
     on_progress = function(done, total, name, track)
       S.progress = { done = done, total = total, track = track or index }

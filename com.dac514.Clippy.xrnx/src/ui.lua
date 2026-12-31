@@ -45,8 +45,8 @@ local COLOR_MAIN = { 214, 128, 48 }
 
 local BOLDNESS = { "gentle", "normal", "bold" }
 local BOLDNESS_LABELS = { "Gentle", "Normal", "Bold" }
-local RANGES = { "song", "pattern" }
-local RANGE_LABELS = { "The whole song", "The current pattern" }
+local RANGES = { "busy", "song", "pattern" }
+local RANGE_LABELS = { "The busiest part", "The whole song", "The current pattern" }
 
 -- Roles that each kind of track can have. A group is a plain group or a drum
 -- group by itself. It can also be any instrument, because a group of layers
@@ -369,7 +369,10 @@ function M.build(app)
       width = 125,
       items = RANGE_LABELS,
       value = index_of(RANGES, S.range) or 1,
-      tooltip = "What I play when I listen. The current pattern is faster.",
+      tooltip = "What I play when I listen.\n"
+        .. "The busiest part is about 30 seconds in which the most tracks play. I mark it in the sequencer.\n"
+        .. "The whole song is the most complete and takes the longest.\n"
+        .. "The current pattern is the fastest. Pick a full one.",
       notifier = act(function(value)
         prefs.range.value = RANGES[value]
         session.set_range(RANGES[value])

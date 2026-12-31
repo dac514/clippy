@@ -40,7 +40,26 @@ end
 ---@field tracks integer Tracks with active moves.
 ---@field asking { name: string, role: string, more: integer? }? The first track whose role is a weak guess, and how many more there are.
 ---@field unknown integer? Tracks whose role could not be guessed at all.
+---@field heard string? Which part of the song was listened to, when it was not all of it.
 ---@field notes string[]
+
+---Which part of the song Clippy listened to, as a sentence. Nothing for the
+---whole song.
+---@param range "song"|"busy"|"pattern"
+---@param first integer Position in the sequence.
+---@param last integer
+---@param total integer Positions in the sequence.
+---@return string?
+function M.heard(range, first, last, total)
+  if range == "song" or (first <= 1 and last >= total) then
+    return nil
+  elseif first == last then
+    return ("I listened to one pattern, at position %d of %d."):format(first, total)
+  elseif range == "busy" then
+    return ("I listened to the busiest part, positions %d to %d of %d."):format(first, last, total)
+  end
+  return ("I listened to positions %d to %d of %d."):format(first, last, total)
+end
 
 ---The line for a fresh plan.
 ---@param s PlanSummary
@@ -49,7 +68,7 @@ function M.plan(s)
   if not s.listened then
     return "idle", "I have not listened to your song yet, so I have no plan."
   end
-  local parts = {}
+  local parts = { s.heard }
   local mood = "idle" ---@type Mood
   local closing
   if s.clipped > 0 then

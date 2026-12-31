@@ -27,14 +27,17 @@
 local apply = require "src.apply"
 local measure = require "src.dsp.measure"
 local wav = require "src.dsp.wav"
+local window = require "src.window"
 
 local M = {}
 
 ---@class ListenOptions
 ---@field tracks integer[] Track indices to render with solo (sequencer and group tracks).
 ---@field master integer Index of the master track.
----@field range "song"|"pattern" What to render.
----@field sequence integer? For "pattern": the position in the sequence. Default: the selected one.
+---@field range "song"|"busy"|"pattern" What to render: all of it, its busiest stretch, or the selected pattern.
+---@field first integer? The first position in the sequence to render. With `last`, it replaces
+---what `range` would choose. Check uses this to render what Listen rendered.
+---@field last integer?
 ---@field with_devices boolean true keeps Clippy's devices active (for the check after Apply).
 ---@field on_progress fun(done: integer, total: integer, name: string, track: integer?)?
 ---@field on_done fun(measurements: table<integer, Measurement>?, problem: string?)
@@ -43,7 +46,8 @@ local M = {}
 ---@field song renoise.Song
 ---@field opts ListenOptions
 ---@field jobs { track: integer?, name: string }[]
----@field sequence integer The position in the sequence that a "pattern" run renders.
+---@field first integer The first position in the sequence that the run renders.
+---@field last integer The last one.
 ---@field selected_sequence integer Where the user was in the sequence. It is restored at the end.
 ---@field index integer
 ---@field mutes table<integer, renoise.Track.MuteState>
@@ -181,44 +185,74 @@ local function is_isolated(song, index)
   return true
 end
 
+---True when a pattern track holds notes or commands at a position in the
+---sequence, and its slot there is not muted.
+---@param song renoise.Song
+---@param index integer Track index.
+---@param position integer
+---@return boolean
+local function plays_at(song, index, position)
+  local sequencer = song.sequencer
+  if sequencer:track_sequence_slot_is_muted(index, position) then
+    return false
+  end
+  return not song:pattern(sequencer:pattern(position)):track(index).is_empty
+end
+
 ---True when a track holds notes or commands in the part that a run renders.
 ---A track without them is silent there, so its render can be left out. That
 ---matters, because Renoise freezes for more than a second around each render.
 ---A group plays when one of its members does.
 ---@param song renoise.Song
 ---@param index integer
----@param range "song"|"pattern"
----@param sequence integer
+---@param first integer
+---@param last integer
 ---@return boolean
-local function plays(song, index, range, sequence)
+local function plays(song, index, first, last)
   local track = song.tracks[index]
   if track.type == renoise.Track.TRACK_TYPE_GROUP then
     for other, member in ipairs(song.tracks) do
       if
         member.type == renoise.Track.TRACK_TYPE_SEQUENCER
         and is_member(song, other, index)
-        and plays(song, other, range, sequence)
+        and plays(song, other, first, last)
       then
         return true
       end
     end
     return false
   end
-  local sequencer = song.sequencer
-  if range == "pattern" then
-    sequence = math.min(sequence, #sequencer.pattern_sequence)
-    return not song:pattern(sequencer:pattern(sequence)):track(index).is_empty
-  end
-  local seen = {} ---@type table<integer, boolean>
-  for _, pattern_index in ipairs(sequencer.pattern_sequence) do
-    if not seen[pattern_index] then
-      seen[pattern_index] = true
-      if not song:pattern(pattern_index):track(index).is_empty then
-        return true
-      end
+  for position = first, last do
+    if plays_at(song, index, position) then
+      return true
     end
   end
   return false
+end
+
+---The busiest stretch of the song: where the most tracks play (src/window.lua).
+---@param song renoise.Song
+---@return integer first, integer last Positions in the sequence.
+function M.busiest(song)
+  local sequencer = song.sequencer
+  local transport = song.transport
+  local playing, seconds = {}, {}
+  for position, pattern_index in ipairs(sequencer.pattern_sequence) do
+    local set = {} ---@type table<integer, boolean>
+    for index, track in ipairs(song.tracks) do
+      if
+        track.type == renoise.Track.TRACK_TYPE_SEQUENCER
+        and track.mute_state == renoise.Track.MUTE_STATE_ACTIVE
+        and plays_at(song, index, position)
+      then
+        set[index] = true
+      end
+    end
+    playing[position] = set
+    local lines = song:pattern(pattern_index).number_of_lines
+    seconds[position] = lines / transport.lpb / transport.bpm * 60
+  end
+  return window.busiest(playing, seconds)
 end
 
 -- Renoise's audio engine takes changes of solo, mute and device states on its
@@ -261,13 +295,15 @@ local function render_job()
   local current = assert(run)
   local song = current.song
   local options = { sample_rate = 44100, bit_depth = 32, priority = "high" }
-  if current.opts.range == "pattern" then
-    -- Every render of a run takes the same pattern, also when the user moves
-    -- to another one in the meantime.
-    local sequence = math.min(current.sequence, #song.sequencer.pattern_sequence)
-    local pattern = song:pattern(song.sequencer:pattern(sequence))
-    options.start_pos = renoise.SongPos(sequence, 1)
-    options.end_pos = renoise.SongPos(sequence, pattern.number_of_lines)
+  local positions = #song.sequencer.pattern_sequence
+  if current.first > 1 or current.last < positions then
+    -- Every render of a run takes the same part, also when the user moves to
+    -- another place in the song in the meantime.
+    local last = math.min(current.last, positions)
+    local first = math.min(current.first, last)
+    local pattern = song:pattern(song.sequencer:pattern(last))
+    options.start_pos = renoise.SongPos(first, 1)
+    options.end_pos = renoise.SongPos(last, pattern.number_of_lines)
   end
   current.phase = "render"
   current.rendering_seen = false
@@ -358,6 +394,7 @@ end
 ---@param song renoise.Song
 ---@param opts ListenOptions
 ---@return boolean started, string? reason
+---@return integer? first, integer? last The positions in the sequence that the run renders.
 function M.start(song, opts)
   if run then
     return false, "Clippy is already listening."
@@ -370,7 +407,8 @@ function M.start(song, opts)
     song = song,
     opts = opts,
     jobs = { { track = nil, name = "the whole mix" } },
-    sequence = opts.sequence or song.selected_sequence_index,
+    first = 1,
+    last = #song.sequencer.pattern_sequence,
     selected_sequence = song.selected_sequence_index,
     index = 1,
     mutes = {},
@@ -385,13 +423,21 @@ function M.start(song, opts)
   -- A solo that is still on would hide most of the mix. It is switched off,
   -- as the solo button itself would do, before the mute states are saved.
   clear_solo(song)
+  if opts.first and opts.last then
+    new.first = math.max(1, math.min(opts.first, new.last))
+    new.last = math.max(new.first, math.min(opts.last, new.last))
+  elseif opts.range == "pattern" then
+    new.first, new.last = new.selected_sequence, new.selected_sequence
+  elseif opts.range == "busy" then
+    new.first, new.last = M.busiest(song)
+  end
   for _, index in ipairs(opts.tracks) do
     local track = song.tracks[index]
     -- A track that the user muted stays out of the mix, so it is not measured.
     -- A track without notes in the rendered part is known to be silent, so it
     -- is not rendered.
     if track and track.mute_state == renoise.Track.MUTE_STATE_ACTIVE then
-      if plays(song, index, opts.range, new.sequence) then
+      if plays(song, index, new.first, new.last) then
         new.jobs[#new.jobs + 1] = { track = index, name = track.name }
       else
         new.measurements[index] = measure.silence()
@@ -413,7 +459,7 @@ function M.start(song, opts)
   if not ok then
     pcall(finish, "Listening could not start: " .. tostring(err))
   end
-  return true
+  return true, nil, new.first, new.last
 end
 
 ---Stop listening and restore the song.

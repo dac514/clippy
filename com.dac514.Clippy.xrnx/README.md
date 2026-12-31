@@ -91,8 +91,12 @@ The **Settings** button at the bottom opens them.
 - **Strength** scales every cut and boost: Gentle is 60%, Normal is 100%, Bold is 140%.
 - **Loudness** is the target for the master: Streaming (-14 LUFS), Loud (-9 LUFS) or Dynamic
   (-18 LUFS). The peak ceiling is -1 dB.
-- **Listen to** sets what Clippy plays when it listens: the whole song or the current
-  pattern. The current pattern is faster.
+- **Listen to** sets what Clippy plays when it listens.
+  - **The busiest part** is about 30 seconds in a row in which the most tracks play. Clippy
+    finds it, marks it in the pattern sequencer and names it in its report. A track that
+    plays only in other parts of the song is not measured.
+  - **The whole song** is the most complete, and it takes the longest.
+  - **The current pattern** is the fastest. Pick a pattern in which most tracks play.
 - **Reference track**: choose a finished song that you like, as a WAV file or as the
   selected sample. Clippy then matches the tone of the master to it with up to six broad
   EQ bands, and uses its loudness as the target.
@@ -118,8 +122,8 @@ The **Settings** button at the bottom opens them.
 - Clippy cannot hear a live signal. It only hears what it renders.
 - Renoise freezes its window for a moment around every render, so the dialog stalls between
   two tracks while Clippy listens. Tracks that hold no notes in the part that it listens to
-  are not rendered, which saves time. **Listen to: the current pattern** is much faster
-  than the whole song.
+  are not rendered, which saves time. **Listen to: the busiest part** is much faster than
+  the whole song.
 - It can prove faults. It cannot judge taste, and it cannot fix an arrangement.
 - Renoise has no native de-esser or dynamic EQ, so a problem that comes and goes gets a
   fixed cut.
