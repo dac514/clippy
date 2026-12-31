@@ -266,7 +266,10 @@ function M.guess_all(info, measurements)
         for _, other in ipairs(info.tracks) do
           if other.parent == track.index and guesses[other.index] then
             members = members + 1
-            if DRUM_ROLES[guesses[other.index].role] then
+            -- A weak guess does not count: it would turn a group of unnamed
+            -- tracks into a drum group, and drum rules cut narrow peaks.
+            local guess = guesses[other.index]
+            if DRUM_ROLES[guess.role] and guess.confidence >= M.ASK_BELOW then
               drums = drums + 1
             end
           end

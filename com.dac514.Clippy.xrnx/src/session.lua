@@ -201,6 +201,13 @@ end
 ---are the same as before.
 ---@param forget boolean? true drops measurements and choices (another song).
 function M.refresh(forget)
+  -- A run that is still going belongs to the tracks as they were. Its track
+  -- numbers may point at other tracks now, so it is stopped first.
+  local interrupted = forget and S.busy ~= nil
+  if interrupted then
+    listen.cancel()
+    S.busy, S.progress = nil, nil
+  end
   local current = song()
   local info = song_reader.read(current, (not forget) and S.info or nil)
   local same = S.info ~= nil and #S.info.tracks == #info.tracks
@@ -225,6 +232,11 @@ function M.refresh(forget)
     else
       say(lines.hello())
     end
+  end
+  if interrupted then
+    say(
+      lines.problem "The tracks of the song changed while I was listening, so I stopped. Let me listen again."
+    )
   end
   changed()
 end
@@ -354,25 +366,32 @@ function M.set_range(range)
   changed()
 end
 
----True when the song still has the tracks that the plan was made for. When it
----does not, the session starts over and says so.
+---True when the song still has the tracks that the plan was made for. When
+---tracks were added, removed or changed in kind, the session starts over and
+---says so. A track that only got a new name is still the same track: the
+---names are read again, and the measurements, the choices and the history of
+---Apply all stay.
 ---@return boolean
 local function in_sync()
   local info = S.info
-  local tracks = song().tracks
-  local same = info ~= nil and #info.tracks == #tracks
+  local now = song_reader.read(song(), info)
+  local same = info ~= nil and #info.tracks == #now.tracks
+  local renamed = false
   if same then
     for index, track in ipairs(assert(info).tracks) do
-      if track.name ~= tracks[index].name then
+      if track.type ~= now.tracks[index].type then
         same = false
         break
       end
+      renamed = renamed or track.name ~= now.tracks[index].name
     end
   end
   if not same then
     M.refresh(true)
     say(lines.problem "The tracks of the song changed, so I started over. Let me listen again.")
     changed()
+  elseif renamed then
+    M.refresh()
   end
   return same
 end
@@ -539,6 +558,17 @@ function M.check()
         and not m.silent
         and math.abs(error_db) > 0.5
         and S.passes < M.MAX_PASSES
+      local stuck = false
+      if adjusting then
+        S.passes = S.passes + 1
+        S.correction = S.correction + error_db
+        replan()
+        -- The limiter and the trim have limits. When the new plan asks for
+        -- the same devices as the last one, another pass would change nothing.
+        if plan_lib.signature(S.plan) == S.applied_signature then
+          adjusting, stuck = false, true
+        end
+      end
       say(lines.checked {
         lufs = m.lufs,
         peak = m.peak_db,
@@ -547,12 +577,10 @@ function M.check()
         ceiling = master.CEILING_DB,
         lines = report,
         adjusting = adjusting,
+        stuck = stuck,
       })
       changed()
       if adjusting then
-        S.passes = S.passes + 1
-        S.correction = S.correction + error_db
-        replan()
         apply.apply(song(), S.plan)
         S.applied_signature = plan_lib.signature(S.plan)
         -- The correction is one logical step with the Apply before it.

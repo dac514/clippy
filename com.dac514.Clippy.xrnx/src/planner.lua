@@ -192,6 +192,7 @@ local function evaluate_fault(rule, section, m, pitched)
       narrow = (detect == "peak") and math.min(narrow, PITCHED_PEAK_DB) or math.huge
     end
     local deepest = rule.max_cut or MAX_CUT_DB
+    move.max_cut = deepest
     if peak_freq and prominence >= narrow and prominence >= bump + 3 then
       move.freq = peak_freq
       move.gain = -clamp(prominence * (pitched and 0.6 or 0.4), math.min(2, deepest), deepest)
@@ -467,12 +468,29 @@ function M.build(info, opts)
     end
   end
 
+  -- 4. The user's switches.
+  for index, switches in pairs(opts.switches or {}) do
+    local track_plan = by_index[index]
+    if track_plan then
+      for id, on in pairs(switches) do
+        local move = find_move(track_plan.moves, id)
+        if move and not move.disabled then
+          move.on = on
+        end
+      end
+    end
+  end
+
   -- A group or the master hears the faults of its members. When a member
-  -- already gets a cut, the same cut one level up would count twice.
+  -- already gets a cut, the same cut one level up would count twice. This
+  -- comes after the user's switches: a member's cut that the user took out
+  -- does not count, and a cut that the user switched by hand is left alone.
   for _, track in ipairs(info.tracks) do
     if track.type == "group" or track.type == "master" then
+      local by_hand = (opts.switches or {})[track.index] or {}
       for _, move in ipairs(by_index[track.index].moves) do
-        local automatic = move.kind == "fault" or move.kind == "complaint"
+        local automatic = (move.kind == "fault" or move.kind == "complaint")
+          and by_hand[move.id] == nil
         if move.on and automatic and move.device == "eq" and move.gain < 0 then
           for _, other in ipairs(info.tracks) do
             local inside = other.index ~= track.index
@@ -491,19 +509,6 @@ function M.build(info, opts)
               end
             end
           end
-        end
-      end
-    end
-  end
-
-  -- 4. The user's switches.
-  for index, switches in pairs(opts.switches or {}) do
-    local track_plan = by_index[index]
-    if track_plan then
-      for id, on in pairs(switches) do
-        local move = find_move(track_plan.moves, id)
-        if move and not move.disabled then
-          move.on = on
         end
       end
     end
@@ -568,6 +573,10 @@ function M.build(info, opts)
     for _, move in ipairs(track_plan.moves) do
       if move.device == "eq" and move.kind ~= "match" then
         move.gain = move.gain * boldness
+        -- A measured cut has a limit, and Bold does not go past it.
+        if move.max_cut and move.gain < -move.max_cut then
+          move.gain = -move.max_cut
+        end
       end
     end
   end

@@ -133,8 +133,8 @@ modules. These rules hold the design together:
   the user sets its role (`session.role`, `session.guessed`).
 - **Ownership.** Clippy inserts and edits only devices whose display name starts with
   `Clippy ` (`devices.MARK`). It never touches other devices. A second Apply updates in place.
-- **Take it back** restores the tool's own record of its devices. It must not depend on
-  Renoise's undo history.
+- **Take it back** restores the tool's own record of its devices, each at the place in the
+  chain that it had. It must not depend on Renoise's undo history.
 - **The tool stands alone.** Nothing that the user sees names an outside source for the
   rules. `src/rules/mix.lua` is the mixing rule book and `src/rules/master.lua` holds the
   loudness rules. Where a rule's number is this tool's own reading, a comment says so.
@@ -332,6 +332,11 @@ modules. These rules hold the design together:
   33 tracks and 28 devices switched. `src/listen.lua` therefore sets the states, waits
   (`SETTLE_TICKS`), and only then renders. Do not remove that wait. The crash log is the end of
   `~/.config/Renoise/V3.5.5/Log.txt`.
+- Never change the track list from a script while Renoise renders. `insert_track_at` during
+  a render crashed Renoise in its own window code (`TScopeTrackView::SendTrackString`) when
+  the render ended. A person cannot do this, because Renoise blocks its window while it
+  renders. In a test, wait until `renoise.song().rendering` is false before you edit the
+  song.
 - `renoise.app():load_song` shows a "Save changes?" prompt when the song was modified, and
   only the user can answer it. Listen does not mark a song as modified. Apply does.
 - A `dev.set` on a popup picks an entry, which is how to test the problem and wish lists:

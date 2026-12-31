@@ -49,6 +49,7 @@ local M = {}
 ---@field shape string? eq: "bell", "low_shelf", "high_shelf"; filter: "highpass"
 ---@field freq number? Hz
 ---@field gain number? dB
+---@field max_cut number? For a measured cut: the deepest it may get, at any strength.
 ---@field q number?
 ---@field ratio number?
 ---@field attack_ms number?

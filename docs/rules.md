@@ -89,7 +89,7 @@ A fault needs `detect` and `threshold`. This table says what the threshold means
 
 The planner sets the exact frequency and the size of a cut from the measurement. `gain`
 is the size that Clippy uses when nothing was measured. A measured cut is never deeper than
-6 dB. Add `max_cut = 4` to a rule to make that limit 4 dB.
+6 dB, also at Bold strength. Add `max_cut = 4` to a rule to make that limit 4 dB.
 
 A high-pass rule can also have `book = true`. Then Clippy applies it without a measurement,
 for example on a send track, which it cannot measure.

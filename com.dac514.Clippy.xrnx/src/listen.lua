@@ -50,7 +50,7 @@ local M = {}
 ---@field last integer The last one.
 ---@field selected_sequence integer Where the user was in the sequence. It is restored at the end.
 ---@field index integer
----@field mutes table<integer, renoise.Track.MuteState>
+---@field mutes { track: renoise.Track, state: renoise.Track.MuteState }[] The mute state of each track at the start.
 ---@field owned { track: integer, device: renoise.AudioDevice, active: boolean }[]
 ---@field measurements table<integer, Measurement>
 ---@field path string
@@ -107,14 +107,22 @@ local function clear_solo(song)
 end
 
 ---Clear any solo, then give every track the mute state it had at the start.
+---A state belongs to its track, not to a track number: tracks can be added or
+---removed while a run is going, and the numbers then point at other tracks.
 ---@param song renoise.Song
----@param mutes table<integer, renoise.Track.MuteState>
+---@param mutes { track: renoise.Track, state: renoise.Track.MuteState }[]
 local function restore_mutes(song, mutes)
   clear_solo(song)
-  for index, track in ipairs(song.tracks) do
-    local wanted = mutes[index]
-    if wanted and track.type ~= renoise.Track.TRACK_TYPE_MASTER and track.mute_state ~= wanted then
-      track.mute_state = wanted
+  for _, track in ipairs(song.tracks) do
+    if track.type ~= renoise.Track.TRACK_TYPE_MASTER then
+      for _, saved in ipairs(mutes) do
+        if rawequal(saved.track, track) then
+          if track.mute_state ~= saved.state then
+            track.mute_state = saved.state
+          end
+          break
+        end
+      end
     end
   end
 end
@@ -131,21 +139,33 @@ local function finish(problem)
   if finished.reader then
     finished.reader:close()
   end
+  -- Each part is protected on its own: a track or a device may be gone by now,
+  -- and that must not keep the rest from being put back.
+  pcall(restore_mutes, finished.song, finished.mutes)
+  for _, entry in ipairs(finished.owned) do
+    pcall(function()
+      if entry.device.is_active ~= entry.active then
+        entry.device.is_active = entry.active
+      end
+    end)
+  end
   pcall(function()
-    restore_mutes(finished.song, finished.mutes)
-    for _, entry in ipairs(finished.owned) do
-      entry.device.is_active = entry.active
-    end
     -- Rendering a pattern moves Renoise's position in the sequence.
-    if finished.song.selected_sequence_index ~= finished.selected_sequence then
-      finished.song.selected_sequence_index = finished.selected_sequence
+    local positions = #finished.song.sequencer.pattern_sequence
+    local wanted = math.min(finished.selected_sequence, positions)
+    if finished.song.selected_sequence_index ~= wanted then
+      finished.song.selected_sequence_index = wanted
     end
   end)
   os.remove(finished.path)
-  if problem then
-    finished.opts.on_done(nil, problem)
-  else
-    finished.opts.on_done(finished.measurements, nil)
+  local ok, err =
+    pcall(finished.opts.on_done, (not problem) and finished.measurements or nil, problem)
+  if not ok then
+    -- The caller's own code failed with the result. Say so in the log, and
+    -- hand the failure back as a problem, so that the dialog does not stay
+    -- on "Listening" for ever.
+    print("Clippy: error after listening: " .. tostring(err))
+    pcall(finished.opts.on_done, nil, "Something went wrong after listening: " .. tostring(err))
   end
 end
 
@@ -225,6 +245,26 @@ local function plays(song, index, first, last)
   for position = first, last do
     if plays_at(song, index, position) then
       return true
+    end
+  end
+  return false
+end
+
+---True when sound can reach a track that holds no notes of its own. A plugin
+---instrument can send its outputs to other tracks, and so can the effect
+---chain of a sample. The API does not say where they go, so with any of these
+---in the song, no track is taken to be silent.
+---@param song renoise.Song
+---@return boolean
+local function may_route(song)
+  for _, instrument in ipairs(song.instruments) do
+    if instrument.plugin_properties.plugin_loaded then
+      return true
+    end
+    for _, chain in ipairs(instrument.sample_device_chains) do
+      if chain.output_routing ~= chain.available_output_routings[1] then
+        return true
+      end
     end
   end
   return false
@@ -431,13 +471,14 @@ function M.start(song, opts)
   elseif opts.range == "busy" then
     new.first, new.last = M.busiest(song)
   end
+  local routed = may_route(song)
   for _, index in ipairs(opts.tracks) do
     local track = song.tracks[index]
     -- A track that the user muted stays out of the mix, so it is not measured.
     -- A track without notes in the rendered part is known to be silent, so it
-    -- is not rendered.
+    -- is not rendered. That holds only when nothing can route sound to it.
     if track and track.mute_state == renoise.Track.MUTE_STATE_ACTIVE then
-      if plays(song, index, new.first, new.last) then
+      if routed or plays(song, index, new.first, new.last) then
         new.jobs[#new.jobs + 1] = { track = index, name = track.name }
       else
         new.measurements[index] = measure.silence()
@@ -446,7 +487,7 @@ function M.start(song, opts)
   end
   for index, track in ipairs(song.tracks) do
     if track.type ~= renoise.Track.TRACK_TYPE_MASTER then
-      new.mutes[index] = track.mute_state
+      new.mutes[#new.mutes + 1] = { track = track, state = track.mute_state }
     end
     for _, entry in ipairs(apply.owned(track)) do
       new.owned[#new.owned + 1] =

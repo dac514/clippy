@@ -154,6 +154,25 @@ do
   t.eq(guesses[7].role, "master", "guess: master")
   t.eq(guesses[8].role, "reverb", "guess: a send with a reverb")
   t.eq(guesses[9].role, "send", "guess: a plain send")
+
+  -- A group of tracks without names: the spectrum only gives weak guesses,
+  -- and weak guesses must not turn the group into a drum group.
+  local unnamed = {
+    bpm = 120,
+    tracks = {
+      track(1, "Track 01", nil, { parent = 3 }),
+      track(2, "Track 02", nil, { parent = 3 }),
+      track(3, "Group 01", "group"),
+      track(4, "Mst", "master"),
+    },
+  }
+  local thump = measure.from_curve(function(freq)
+    return freq < 150 and -20 or -70
+  end, { crest_db = 22 })
+  local weak = roles.guess_all(unnamed, { thump, thump })
+  t.check(roles.is_drum(weak[1].role), "guess: short low hits look like a drum")
+  t.check(weak[1].confidence < roles.ASK_BELOW, "guess: but that is a weak guess")
+  t.eq(weak[3].role, "bus", "guess: a group of weak guesses stays a plain group")
 end
 
 -- The planner -----------------------------------------------------------------
@@ -439,6 +458,24 @@ do -- A group does not repeat the cut that a member already gets.
   t.check(find(tp(plan, 1).moves, "mud").on, "group: the kick gets its cut")
   local repeated = find(tp(plan, 2).moves, "mud")
   t.check(not repeated.on and repeated.note ~= nil, "group: the drum group does not cut again")
+
+  -- The user takes the kick's cut out: now the group must make the cut.
+  local unticked = planner.build(grouped, {
+    roles = { "kick", "drums", "master" },
+    measurements = { ringing, ringing, spectrum() },
+    switches = { [1] = { mud = false } },
+  })
+  t.check(not find(tp(unticked, 1).moves, "mud").on, "group: the user took the kick's cut out")
+  t.check(find(tp(unticked, 2).moves, "mud").on, "group: so the group makes the cut")
+
+  -- The user switches the group's cut on by hand: it stays, beside the kick's.
+  local by_hand = planner.build(grouped, {
+    roles = { "kick", "drums", "master" },
+    measurements = { ringing, ringing, spectrum() },
+    switches = { [2] = { mud = true } },
+  })
+  t.check(find(tp(by_hand, 1).moves, "mud").on, "group: the kick keeps its cut")
+  t.check(find(tp(by_hand, 2).moves, "mud").on, "group: a cut that the user switched on stays")
   t.check(planner.is_inside(grouped, grouped.tracks[1], 2), "is_inside: a member")
   t.check(not planner.is_inside(grouped, grouped.tracks[3], 2), "is_inside: not a member")
 end

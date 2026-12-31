@@ -16,6 +16,7 @@ local devices = require "src.devices"
 local M = {}
 
 ---@class DeviceRecord
+---@field index integer? Where the device sat in the chain.
 ---@field path string
 ---@field name string
 ---@field data string Preset data.
@@ -73,6 +74,7 @@ local function record_track(track)
   for _, entry in ipairs(M.owned(track)) do
     local device = entry.device
     records[#records + 1] = {
+      index = entry.index,
       path = device.device_path,
       name = device.display_name,
       data = device.active_preset_data,
@@ -224,13 +226,14 @@ function M.take_back(song)
     local track = song.tracks[index]
     if track then
       remove_owned(track)
-      local at = base_position(track)
+      -- Each device goes back to the place it had, in rising order, so that a
+      -- device which the user put behind one of Clippy's stays behind it.
       for _, saved in ipairs(records) do
+        local at = math.max(2, math.min(saved.index or base_position(track), #track.devices + 1))
         local device = track:insert_device_at(saved.path, at)
         device.active_preset_data = saved.data
         device.display_name = saved.name
         device.is_active = saved.active
-        at = at + 1
       end
     end
   end

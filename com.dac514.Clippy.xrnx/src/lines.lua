@@ -186,6 +186,7 @@ end
 ---@field ceiling number
 ---@field lines string[] Per-move results, most telling first.
 ---@field adjusting boolean True while the loudness is corrected with another pass.
+---@field stuck boolean? True when the limiter and the level cannot go further.
 
 ---@param s CheckSummary
 ---@return Mood, string
@@ -205,8 +206,10 @@ function M.checked(s)
     parts[#parts + 1] = ("The target is %.1f LUFS."):format(s.target)
   end
   if s.adjusting then
-    parts[#parts + 1] = "I am adjusting the limiter and will measure again."
+    parts[#parts + 1] = "I am adjusting the level and will measure again."
     mood = "listening"
+  elseif s.stuck then
+    parts[#parts + 1] = "The limiter and the level are at their limits, so I cannot get closer."
   end
   for i = 1, math.min(2, #s.lines) do
     parts[#parts + 1] = s.lines[i]

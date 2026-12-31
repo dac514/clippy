@@ -209,6 +209,18 @@ do
     adjusting = true,
   }
   t.eq(mood, "listening", "checked: still adjusting")
+  mood, text = lines.checked {
+    lufs = -20,
+    peak = -6,
+    clipped = 0,
+    target = -14,
+    ceiling = -1,
+    lines = {},
+    adjusting = false,
+    stuck = true,
+  }
+  t.check(text:find "cannot get closer" ~= nil, "checked: says when the limiter is at its limit")
+  t.check(text:find "The target is %-14.0 LUFS" ~= nil, "checked: and still names the target")
 
   mood, text =
     lines.applied { inserted = 2, updated = 1, removed = 0, tracks = 2, dropped = 1, corrected = 0 }

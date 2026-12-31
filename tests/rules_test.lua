@@ -202,8 +202,10 @@ do
       },
     },
   }
-  local function mud_cut()
-    local plan = planner.build(info, { roles = { "kick" }, measurements = { muddy } })
+  ---@param boldness number?
+  local function mud_cut(boldness)
+    local plan =
+      planner.build(info, { roles = { "kick" }, measurements = { muddy }, boldness = boldness })
     for _, move in ipairs(plan.tracks[1].moves) do
       if move.id == "mud" then
         return move
@@ -218,6 +220,19 @@ do
   mud_rule.max_cut = nil
   t.check(limited and limited.on, "max_cut: the fault is still found")
   t.eq(limited and limited.gain, -4, "max_cut: the cut stops at the rule's own limit")
+
+  -- Bold strength makes cuts stronger, but never past their limit.
+  local bold = mud_cut(planner.BOLDNESS.bold)
+  t.eq(bold and bold.gain, -6, "max_cut: at Bold a measured cut still stops at 6 dB")
+  mud_rule.max_cut = 4
+  local bold_limited = mud_cut(planner.BOLDNESS.bold)
+  mud_rule.max_cut = nil
+  t.eq(bold_limited and bold_limited.gain, -4, "max_cut: and at the rule's own limit")
+  local gentle = mud_cut(planner.BOLDNESS.gentle)
+  t.check(
+    gentle and gentle.gain > -4 and gentle.gain < -3,
+    "max_cut: Gentle still makes the cut smaller"
+  )
 end
 
 t.done()

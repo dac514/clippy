@@ -109,8 +109,8 @@ The **Settings** button at the bottom opens them.
 - It never changes or deletes your own devices. It adds its devices at the end of a chain,
   before any send device at the end.
 - A second Apply updates its devices. It does not add copies.
-- **Take it back** uses Clippy's own record of its devices. It does not depend on
-  Renoise's undo history.
+- **Take it back** uses Clippy's own record of its devices, and puts each one back in its
+  place in the chain. It does not depend on Renoise's undo history.
 - When Clippy finds its devices in a song that you open later, it offers **Remove my
   devices**.
 - Before it listens, Clippy switches solo off, as the solo button would. While it listens,
@@ -129,7 +129,9 @@ The **Settings** button at the bottom opens them.
   fixed cut.
 - Send tracks are not measured, because a soloed send still carries the tracks that feed
   it. They only get standard filters.
-- A track that you muted is not measured. A track without notes counts as silent.
+- A track that you muted is not measured. A track without notes counts as silent and is
+  not rendered. Songs with plugin instruments are the exception: a plugin can send sound to
+  a track without notes, so Clippy renders every track there.
 - Your own devices on a group or on the master colour the measurement of the tracks that
   run through them.
 - A drum kit on a single track gets the rules for a drum group.

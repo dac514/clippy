@@ -218,6 +218,9 @@ local function resync()
   if entry and entry.dialog.visible and renoise.song() then
     App.session.refresh(true)
   else
+    -- A run can go on while the dialog is closed. It must not go on with
+    -- track numbers that no longer fit.
+    pcall(App.session.cancel)
     forget_session = true
   end
 end
