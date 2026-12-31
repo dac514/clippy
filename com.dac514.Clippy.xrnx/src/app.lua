@@ -208,20 +208,21 @@ end
 ---The working session (src/session.lua). `just eval` reaches it as `APP.session`.
 App.session = require "src.session"
 
--- True after another song was loaded: the next dialog starts from nothing.
-local forget_session = false
+-- Why the session has to be read again before it is used: another song was
+-- loaded, or tracks changed while the dialog was closed.
+local stale ---@type "song"|"tracks"|nil
 
----Tracks were added, removed or moved. The plan and the measurements belong
----to track numbers that no longer fit, so the session starts over.
+---Tracks were added, removed or moved. The measurements belong to track
+---numbers that no longer fit, so Clippy has to listen again.
 local function resync()
   local entry = App.dialogs.main
   if entry and entry.dialog.visible and renoise.song() then
-    App.session.refresh(true)
+    App.session.refresh "tracks"
   else
     -- A run can go on while the dialog is closed. It must not go on with
     -- track numbers that no longer fit.
     pcall(App.session.cancel)
-    forget_session = true
+    stale = stale or "tracks"
   end
 end
 
@@ -265,8 +266,8 @@ function App.show_dialog()
   session.state.range = (range == "song" or range == "pattern") and range or "busy"
   session.state.selected = song.selected_track_index
   session.on_change = nil
-  session.refresh(forget_session)
-  forget_session = false
+  session.refresh(stale)
+  stale = nil
   reg.notifier(song.tracks_observable, on_tracks_changed)
   reg.notifier(song.selected_track_index_observable, on_track_selected)
   local ui = require "src.ui"
@@ -279,8 +280,29 @@ end
 local function on_new_document()
   App.session.on_change = nil
   pcall(App.session.cancel)
-  forget_session = true
+  stale = "song"
   App.close_dialogs()
+end
+
+---The song is about to be saved: put Clippy's notes into it. When Clippy was not
+---opened for this song, the notes that are in it stay as they are. An error
+---here must never get in the way of saving.
+local function on_will_save()
+  local song = renoise.song()
+  local session = App.session
+  if not song or stale == "song" or not session.state.info then
+    return
+  end
+  local ok, problem = pcall(function()
+    if stale == "tracks" then
+      session.refresh "tracks"
+      stale = nil
+    end
+    song.tool_data = session.notes()
+  end)
+  if not ok then
+    App.log_sink("error", "the notes were not saved: " .. tostring(problem))
+  end
 end
 
 -- Lifecycle ------------------------------------------------------------------
@@ -300,6 +322,7 @@ function App.start()
   }
   -- Close dialogs when the song changes so no view keeps stale song references.
   reg.notifier(renoise.tool().app_new_document_observable, on_new_document)
+  reg.notifier(renoise.tool().app_will_save_document_observable, on_will_save)
   App.log "started"
 end
 

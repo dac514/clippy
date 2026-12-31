@@ -24,6 +24,14 @@ function M.hello()
       .. "Nothing in your song changes until you say so."
 end
 
+---The song holds notes from an earlier session.
+---@return Mood, string
+function M.welcome_back()
+  return "idle",
+    "Welcome back. I remember what I put into this song and what you changed. "
+      .. "Let me listen, then I can show you the plan."
+end
+
 ---@param done integer
 ---@param total integer
 ---@param name string
@@ -270,6 +278,11 @@ function M.removed(removed)
     ("I removed %s from the song. Take it back puts them in again."):format(
       count(removed, "device", "devices")
     )
+end
+
+---@return Mood, string
+function M.tracks_changed()
+  return "sorry", "The tracks of the song changed. I kept what you set, but I have to listen again."
 end
 
 ---@param reason string

@@ -14,6 +14,7 @@ local rulebook = require "src.rules.mix"
 local lines = require "src.lines"
 local listen = require "src.listen"
 local master = require "src.rules.master"
+local notes_lib = require "src.notes"
 local plan_lib = require "src.plan"
 local planner = require "src.planner"
 local roles_lib = require "src.roles"
@@ -240,6 +241,12 @@ function M.sync()
     return false -- new tracks are handled by `refresh`
   end
   local info = song_reader.read(current, S.info)
+  for index, track in ipairs(info.tracks) do
+    if track.name ~= S.info.tracks[index].name then
+      M.refresh() -- the name can tell what the track is
+      return true
+    end
+  end
   local last = apply.history[#apply.history]
   local keep = last and last.keep
   if keep and hand.was_undone(info, S.written, keep.written) then
@@ -318,47 +325,110 @@ local function summary()
   }
 end
 
----Read the song again and plan. Keeps what the user chose when the tracks
----are the same as before.
----@param forget boolean? true drops measurements and choices (another song).
-function M.refresh(forget)
+---The tracks of the last reading, to find them again when their numbers change.
+---@type renoise.Track[]
+local track_objects = {}
+
+---What the user decided and what Clippy put into the song, for the song file.
+---@return Notes
+local function collect()
+  return {
+    tracks = S.info and S.info.tracks or {},
+    written = S.written,
+    edits = S.edits,
+    switches = S.switches,
+    chosen = S.chosen,
+    complaints = S.complaints,
+  }
+end
+
+---@param notes Notes
+local function take_over(notes)
+  S.written, S.edits, S.switches = notes.written, notes.edits, notes.switches
+  S.chosen, S.complaints = {}, {}
+  for index, role in pairs(notes.chosen) do
+    S.chosen[index] = rulebook.roles[role] and role or nil
+  end
+  for _, complaint in ipairs(notes.complaints) do
+    if rulebook.problem(complaint.problem) then
+      S.complaints[#S.complaints + 1] = complaint
+    end
+  end
+end
+
+---The text to store in the song file, or nil when there is nothing to keep.
+---@return string?
+function M.notes()
+  M.sync()
+  return notes_lib.write(collect())
+end
+
+---Read the song again and plan. What the user chose stays, and so do the
+---measurements when the tracks are the same as before.
+---@param why "song"|"tracks"|nil "song": another song was loaded, so start
+---from the notes in it. "tracks": tracks were added, removed or moved. What the
+---user decided follows its track, and the measurements are dropped.
+function M.refresh(why)
+  local current = song()
+  if S.info == nil then
+    why = "song"
+  elseif not why and #S.info.tracks ~= #current.tracks then
+    why = "tracks"
+  end
   -- A run that is still going belongs to the tracks as they were. Its track
   -- numbers may point at other tracks now, so it is stopped first.
-  local interrupted = forget and S.busy ~= nil
+  local interrupted = why ~= nil and S.busy ~= nil
   if interrupted then
     listen.cancel()
     S.busy, S.progress = nil, nil
   end
-  local current = song()
-  local info = song_reader.read(current, (not forget) and S.info or nil)
-  local same = S.info ~= nil and #S.info.tracks == #info.tracks
-  if forget or not same then
-    S.chosen, S.switches, S.complaints = {}, {}, {}
+  local info = song_reader.read(current, (not why) and S.info or nil)
+  local remembered = false
+  if why then
+    local kept ---@type Notes
+    if why == "tracks" then
+      local map = {}
+      for index, track in ipairs(current.tracks) do
+        for old, object in pairs(track_objects) do
+          if rawequal(object, track) then
+            map[old] = index
+          end
+        end
+      end
+      kept = notes_lib.move(collect(), map)
+    else
+      local found = notes_lib.read(current.tool_data)
+      remembered = found ~= nil
+      kept = found and notes_lib.move(found, notes_lib.match(found.tracks, info.tracks))
+        or notes_lib.empty()
+      S.reference, S.reference_name = nil, nil
+    end
+    take_over(kept)
+    S.noticed = {}
     S.measurements, S.after, S.comparisons = nil, nil, {}
     S.listened = nil
     S.correction, S.passes = 0, 0
-    S.written, S.edits, S.noticed = {}, {}, {}
-    S.reference, S.reference_name = nil, nil
-    if forget then
-      apply.reset()
-    end
+    apply.reset()
+  end
+  track_objects = {}
+  for index, track in ipairs(current.tracks) do
+    track_objects[index] = track
   end
   S.info = info
   hand.sync(info, S.written, S.edits)
   S.guesses = roles_lib.guess_all(info, S.measurements)
   S.selected = math.max(1, math.min(#info.tracks, S.selected))
   replan()
-  if S.speech == "" or forget or not same then
-    if S.plan.listened then
-      say(lines.plan(summary()))
-    else
-      say(lines.hello())
-    end
-  end
-  if interrupted then
+  if remembered then
+    say(lines.welcome_back())
+  elseif why == "song" or S.speech == "" then
+    say(lines.hello())
+  elseif interrupted then
     say(
       lines.problem "The tracks of the song changed while I was listening, so I stopped. Let me listen again."
     )
+  elseif why == "tracks" then
+    say(lines.tracks_changed())
   end
   changed()
 end
@@ -515,7 +585,7 @@ function M.set_range(range)
 end
 
 ---True when the song still has the tracks that the plan was made for. When
----tracks were added, removed or changed in kind, the session starts over and
+---tracks were added, removed or changed in kind, Clippy has to listen again and
 ---says so. A track that only got a new name is still the same track: the
 ---names are read again, and the measurements, the choices and the history of
 ---Apply all stay.
@@ -535,9 +605,7 @@ local function in_sync()
     end
   end
   if not same then
-    M.refresh(true)
-    say(lines.problem "The tracks of the song changed, so I started over. Let me listen again.")
-    changed()
+    M.refresh "tracks"
   elseif renamed then
     M.refresh()
   end
