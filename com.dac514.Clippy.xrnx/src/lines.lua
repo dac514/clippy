@@ -17,6 +17,18 @@ local function count(n, one, many)
   return ("%d %s"):format(n, n == 1 and one or many)
 end
 
+---Names as a part of a sentence: "Kick, Snare and 2 more".
+---@param names string[]
+---@return string
+local function list(names)
+  if #names > 4 then
+    return ("%s and %d more"):format(table.concat(names, ", ", 1, 3), #names - 3)
+  elseif #names > 1 then
+    return table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]
+  end
+  return names[1] or ""
+end
+
 ---@return Mood, string
 function M.hello()
   return "idle",
@@ -40,16 +52,31 @@ function M.listening(done, total, name)
   return "listening", ("Listening to %s. That is render %d of %d."):format(name, done + 1, total)
 end
 
+---Check corrected the master and measures only the whole mix again.
+---@return Mood, string
+function M.correcting()
+  return "listening",
+    "I corrected the level on the master. Now I listen to the whole mix again. "
+      .. "The tracks did not change, so I do not need to hear them again."
+end
+
+---What the song holds already, when Clippy's devices are in it.
+---@class PlanSummary.Present
+---@field faults integer The findings whose change is in the song, as the plan asks for it.
+---@field limiter boolean Clippy's limiter is on the master and switched on.
+---@field checked boolean The result was measured, and nothing changed since then.
+---@field waiting string[] The tracks where Apply would change something.
+
 ---@class PlanSummary
 ---@field listened boolean
 ---@field clipped integer Samples at full scale on the master.
----@field findings { track: string, label: string, text: string }[]
+---@field findings Finding[]
 ---@field moves integer Active moves.
 ---@field tracks integer Tracks with active moves.
 ---@field unsure { name: string, role: string? }[]? The tracks whose role is not settled, with the label of the guess when there is one.
 ---@field heard string? Which part of the song was listened to, when it was not all of it.
 ---@field notes string[]
----@field pending boolean? True when Apply would change the song.
+---@field present PlanSummary.Present? Only when Clippy's devices are in the song.
 
 ---Which part of the song Clippy listened to, as a sentence. Nothing for the
 ---whole song.
@@ -69,6 +96,57 @@ function M.heard(range, first, last, total)
   return ("I listened to positions %d to %d of %d."):format(first, last, total)
 end
 
+---The sentences for a plan when Clippy's devices are in the song. Listen measures
+---the mix without them, so it finds the same faults as before. They must not
+---sound like new ones.
+---@param s PlanSummary
+---@param present PlanSummary.Present
+---@param parts string[] The sentences are added here.
+---@return Mood mood
+---@return string closing
+local function plan_again(s, present, parts)
+  local mood = "idle" ---@type Mood
+  if #present.waiting == 0 then
+    mood = "happy"
+  end
+  parts[#parts + 1] = "I measured the song without my devices."
+  if s.clipped > 0 then
+    parts[#parts + 1] = ("Without them, your master clips. %s full scale."):format(
+      count(s.clipped, "sample hits", "samples hit")
+    )
+    if not present.limiter then
+      mood = "clipped"
+    end
+  end
+  local faults = #s.findings
+  if faults > 0 then
+    parts[#parts + 1] = ("I found %s on %s."):format(
+      count(faults, "fault", "faults"),
+      count(s.tracks, "track", "tracks")
+    )
+    if present.faults == faults then
+      parts[#parts + 1] = faults == 1 and "The change for it is in the song already."
+        or "The changes for all of them are in the song already."
+    elseif present.faults > 0 then
+      parts[#parts + 1] = ("The song already holds the changes for %d of them."):format(
+        present.faults
+      )
+    end
+  elseif s.clipped == 0 then
+    parts[#parts + 1] = "I found no faults. "
+      .. "If something still sounds wrong, tell me what you hear."
+  end
+  if #present.waiting > 0 then
+    return mood,
+      ("The plan has changes on %s that are not in the song yet. Shall I apply them?"):format(
+        list(present.waiting)
+      )
+  elseif present.checked then
+    return mood, "There is nothing new to apply."
+  end
+  return mood, "There is nothing new to apply. Shall I check the result?"
+end
+
 ---The line for a fresh plan.
 ---@param s PlanSummary
 ---@return Mood, string
@@ -78,8 +156,10 @@ function M.plan(s)
   end
   local parts = { s.heard }
   local mood = "idle" ---@type Mood
-  local closing
-  if s.clipped > 0 then
+  local closing ---@type string?
+  if s.present then
+    mood, closing = plan_again(s, s.present, parts)
+  elseif s.clipped > 0 then
     mood = "clipped"
     parts[#parts + 1] = ("It looks like your master is clipping. %s full scale."):format(
       count(s.clipped, "sample hits", "samples hit")
@@ -138,23 +218,8 @@ function M.plan(s)
   for _, note in ipairs(s.notes) do
     parts[#parts + 1] = note
   end
-  if closing and s.pending == false then
-    closing = "All of my plan is in the song already."
-  end
   parts[#parts + 1] = closing
   return mood, table.concat(parts, " ")
-end
-
----Names as a part of a sentence: "Kick, Snare and 2 more".
----@param names string[]
----@return string
-local function list(names)
-  if #names > 4 then
-    return ("%s and %d more"):format(table.concat(names, ", ", 1, 3), #names - 3)
-  elseif #names > 1 then
-    return table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]
-  end
-  return names[1] or ""
 end
 
 ---What a problem that the user picked changed in the plan.

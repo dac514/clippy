@@ -38,9 +38,7 @@ local M = {}
 ---@field listened { range: "song"|"busy"|"pattern", first: integer, last: integer, total: integer }? What the last Listen rendered, as positions in the sequence. Check renders the same.
 ---@field reference Measurement?
 ---@field reference_name string?
----@field correction number What Check adds to the level, in dB, to reach the loudness.
----@field overshoot number How far Check found the peaks over the ceiling, in dB.
----@field passes integer Correction passes done by Check.
+---@field level Level? What Check found out about the level, and the mix that it holds for.
 ---@field plan Plan?
 ---@field selected integer Track index.
 ---@field busy "listening"|"checking"|nil
@@ -64,15 +62,13 @@ local S = {
   boldness = "normal",
   target = "streaming",
   range = "busy",
-  correction = 0,
-  overshoot = 0,
-  passes = 0,
   selected = 1,
   mood = "idle",
   speech = "",
 }
 M.state = S
 
+-- How often one Check corrects the level before it stops.
 M.MAX_PASSES = 3
 
 ---Called after every change, so that the dialog can redraw.
@@ -167,8 +163,8 @@ local function build(edits)
     complaints = S.complaints,
     edits = edits,
     target_lufs = master.target(S.target).lufs,
-    correction = S.correction,
-    overshoot = S.overshoot,
+    correction = S.level and S.level.correction,
+    overshoot = S.level and S.level.overshoot,
     reference = S.reference,
   })
 end
@@ -324,14 +320,32 @@ local function summary()
   for i, entry in ipairs(roles_lib.unsure(S.info, S.guesses, S.chosen, S.measurements)) do
     unsure[i] = { name = entry.name, role = entry.guess and planner.role_label(entry.guess) }
   end
+  local rows = board.rows(S.info, plan, M.role, S.written)
+  local held, findings = board.in_song(rows), planner.findings(plan)
+  local present ---@type PlanSummary.Present?
+  if apply.count(song()) > 0 then
+    present = { faults = 0, limiter = false, checked = S.after ~= nil, waiting = {} }
+    for _, finding in ipairs(findings) do
+      present.faults = present.faults + (held[finding.key] and 1 or 0)
+    end
+    for _, row in ipairs(rows) do
+      if row.pending > 0 then
+        present.waiting[#present.waiting + 1] = row.name
+      end
+      for _, block in ipairs(row.track == index and row.blocks or {}) do
+        local there = block.kind == "keep" or block.kind == "change"
+        present.limiter = present.limiter or (block.key == "max" and there and not block.off)
+      end
+    end
+  end
   return {
     listened = plan.listened,
     clipped = clipped,
-    findings = planner.findings(plan),
+    findings = findings,
     moves = moves,
     tracks = tracks,
     unsure = unsure,
-    pending = board.pending(board.rows(S.info, plan, M.role, S.written)),
+    present = present,
     heard = S.listened
         and lines.heard(S.listened.range, S.listened.first, S.listened.last, S.listened.total)
       or nil,
@@ -353,12 +367,14 @@ local function collect()
     switches = S.switches,
     chosen = S.chosen,
     complaints = S.complaints,
+    level = S.level,
   }
 end
 
 ---@param notes Notes
 local function take_over(notes)
   S.written, S.edits, S.switches = notes.written, notes.edits, notes.switches
+  S.level = notes.level
   S.chosen, S.complaints = {}, {}
   for index, role in pairs(notes.chosen) do
     S.chosen[index] = rulebook.roles[role] and role or nil
@@ -430,7 +446,6 @@ function M.refresh(why)
     S.noticed = {}
     S.measurements, S.after, S.comparisons = nil, nil, {}
     S.listened = nil
-    S.correction, S.overshoot, S.passes = 0, 0, 0
     apply.reset()
   end
   track_objects = {}
@@ -699,7 +714,7 @@ end
 ---@param id string
 function M.set_target(id)
   S.target = master.target(id).id
-  S.correction, S.overshoot, S.passes = 0, 0, 0
+  S.level = nil
   replan()
   changed()
 end
@@ -784,7 +799,9 @@ function M.listen()
       S.measurements = measurements
       S.listened = heard
       S.after, S.comparisons = nil, {}
-      S.correction, S.overshoot, S.passes = 0, 0, 0
+      -- Listen hears the mix without Clippy's devices, so it cannot see what
+      -- Check had to correct. For the same mix, the correction still holds.
+      S.level = master.keep(S.level, M.target_lufs(), measurements, index)
       S.guesses = roles_lib.guess_all(assert(S.info), measurements)
       replan()
       say(lines.plan(summary()))
@@ -833,17 +850,23 @@ function M.apply()
   return report
 end
 
----Render and measure again with Clippy's devices, and compare. On the
----master the level and the limiter are corrected until the loudness is on
----target and the peaks are under the ceiling, over at most `MAX_PASSES` passes.
+---One pass of Check: render, compare, and correct the level on the master when
+---it is needed. A correction starts the next pass.
+---@param pass integer 1 for the first one.
+---@param known table<integer, Measurement>? What the pass before this one measured. A
+---correction changes only the master, and Clippy's devices there are off while a single
+---track is rendered. So the tracks sound the same in every pass, and they are not
+---rendered again.
 ---@return boolean started
-function M.check()
+local function check_pass(pass, known)
   if S.busy or not in_sync() then
     return false
   end
   solo.finish(song())
   end_comparison()
-  M.sync()
+  if M.sync() then
+    known = nil -- the user changed something between two passes
+  end
   if not S.measurements then
     say(lines.problem "Let me listen first, so that I have something to compare with.")
     changed()
@@ -857,7 +880,7 @@ function M.check()
   -- The check renders what Listen rendered, so that the two can be compared.
   local heard = S.listened
   local started, reason = listen.start(song(), {
-    tracks = listen_tracks(),
+    tracks = known and {} or listen_tracks(),
     master = index,
     range = heard and heard.range or S.range,
     first = heard and heard.first or nil,
@@ -865,7 +888,11 @@ function M.check()
     with_devices = true,
     on_progress = function(done, total, name, track)
       S.progress = { done = done, total = total, track = track or index }
-      say(lines.listening(done, total, name))
+      if known then
+        say(lines.correcting())
+      else
+        say(lines.listening(done, total, name))
+      end
       changed()
     end,
     on_done = function(after, problem)
@@ -874,6 +901,9 @@ function M.check()
         say(lines.problem(problem or "The check failed."))
         changed()
         return
+      end
+      for track, m in pairs(known or {}) do
+        after[track] = after[track] or m
       end
       S.after = after
       S.comparisons = {}
@@ -909,13 +939,11 @@ function M.check()
         level = limiter ~= "off" and not hands_off,
         limiter = limiter == "mine",
       })
-      local adjusting = (louder ~= 0 or over ~= 0) and S.passes < M.MAX_PASSES
+      local adjusting = (louder ~= 0 or over ~= 0) and pass <= M.MAX_PASSES
       local stuck = false
       if adjusting then
         local before = plan_lib.signature(S.plan)
-        S.passes = S.passes + 1
-        S.correction = S.correction + louder
-        S.overshoot = S.overshoot + over
+        S.level = master.correct(S.level, louder, over, target, S.measurements, index)
         replan()
         -- The limiter and the trim have limits. When the new plan asks for
         -- the same devices as the last one, another pass would change nothing.
@@ -944,7 +972,7 @@ function M.check()
         S.info = song_reader.read(song(), S.info)
         -- The correction is one logical step with the Apply before it.
         table.remove(apply.history)
-        M.check()
+        check_pass(pass + 1, after)
       end
     end,
   })
@@ -954,6 +982,14 @@ function M.check()
   end
   changed()
   return started
+end
+
+---Render and measure again with Clippy's devices, and compare. On the
+---master the level and the limiter are corrected until the loudness is on
+---target and the peaks are under the ceiling, at most `MAX_PASSES` times.
+---@return boolean started
+function M.check()
+  return check_pass(1)
 end
 
 ---Undo the last Apply.
@@ -1079,7 +1115,7 @@ function M.set_reference_file(path, name)
       say(lines.problem "The reference is silent.")
     else
       S.reference, S.reference_name = m, name
-      S.correction, S.overshoot, S.passes = 0, 0, 0
+      S.level = nil
       replan()
       say(lines.reference(name, m.lufs))
     end
@@ -1107,7 +1143,7 @@ end
 
 function M.clear_reference()
   S.reference, S.reference_name = nil, nil
-  S.correction, S.overshoot, S.passes = 0, 0, 0
+  S.level = nil
   replan()
   say(lines.plan(summary()))
   changed()

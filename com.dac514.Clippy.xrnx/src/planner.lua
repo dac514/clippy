@@ -743,15 +743,26 @@ function M.build(info, opts)
   return plan_lib.clamp(plan)
 end
 
+---@class Finding
+---@field key string? The track index and the id of the move: "3 mud".
+---@field track string
+---@field label string
+---@field text string
+
 ---Problems that the measurements show, as a short list for the mascot.
 ---@param plan Plan
----@return { track: string, label: string, text: string }[]
+---@return Finding[]
 function M.findings(plan)
   local out = {}
   for _, track in ipairs(plan.tracks) do
     for _, move in ipairs(track.moves) do
       if move.on and (move.kind == "fault" or move.kind == "match") and move.evidence then
-        out[#out + 1] = { track = track.name, label = move.label, text = move.evidence }
+        out[#out + 1] = {
+          key = track.track .. " " .. move.id,
+          track = track.name,
+          label = move.label,
+          text = move.evidence,
+        }
       end
     end
   end

@@ -4,6 +4,7 @@
 ]]
 
 local devices = require "src.devices"
+local hand = require "src.hand"
 
 local M = {}
 
@@ -80,6 +81,64 @@ function M.chain(track_plan)
     chain[i] = M.applied(spec)
   end
   return chain
+end
+
+---What src/apply.lua does to the song, on a stand-in.
+---@param info SongInfo Its device chains are changed.
+---@param plan Plan
+---@param written Written What the last Apply put into the song.
+---@return Written now
+function M.apply(info, plan, written)
+  local now = {}
+  for _, track_plan in ipairs(plan.tracks) do
+    local old, rest = {}, {}
+    for _, device in ipairs(info.tracks[track_plan.track].devices) do
+      old[device.display_name] = device
+      rest[#rest + 1] = (not device.owned) and device or nil
+    end
+    local chain, records = rest, {}
+    for _, spec in ipairs((devices.build(track_plan))) do
+      local device = old[spec.name]
+      if device then
+        for _, param in ipairs(spec.params) do
+          device.values[param.index] = param.value
+        end
+      else
+        device = M.applied(spec)
+      end
+      chain[#chain + 1] = device
+      local record = {
+        key = spec.key,
+        asked = {},
+        values = hand.copy(device.values),
+        seen = hand.copy(device.values),
+        moves = {},
+        labels = {},
+        edited = {},
+        bands = {},
+      }
+      for i, move in ipairs(spec.moves) do
+        record.moves[i] = move.id
+        record.labels[move.id] = move.label
+        record.edited[move.id] = move.hand
+      end
+      for band, moves in pairs(spec.bands or {}) do
+        record.bands[band] = {}
+        for i, move in ipairs(moves) do
+          record.bands[band][i] = move.id
+        end
+      end
+      records[spec.name] = record
+    end
+    for name, record in pairs(written[track_plan.track] or {}) do
+      if record.gone and not records[name] then
+        records[name] = record
+      end
+    end
+    info.tracks[track_plan.track].devices = chain
+    now[track_plan.track] = records
+  end
+  return now
 end
 
 ---@param index integer

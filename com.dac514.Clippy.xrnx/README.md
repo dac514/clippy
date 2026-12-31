@@ -27,7 +27,8 @@ thing to do.
    add. Click a track to see its spectrum, the changes and the reason for each change.
    Untick a change that you do not want. Then press **Apply the plan**.
 3. **Check.** Press **Check the result**. Clippy listens again and measures what changed.
-   On the master it sets the limiter until the loudness is on target.
+   On the master it sets the limiter until the loudness is on target. For that it may
+   listen to the whole mix up to three more times, but not to the single tracks.
 
 After Apply you also have these buttons:
 
@@ -35,7 +36,9 @@ After Apply you also have these buttons:
   ear. The same button switches them on again. The button with the same name next to the
   track name does this for the selected track only.
 - **Take it back** puts its devices back as they were before the last Apply.
-- **Listen again** measures the song again, for example after you changed it.
+- **Listen again** measures the song again, for example after you changed it. Clippy
+  switches its own devices off for that, so it finds the same faults as before. It tells you
+  how many of them it has taken care of already, and which tracks need something new.
 
 ## The plan
 
@@ -79,10 +82,10 @@ measures the loudness and leaves the limiter alone.
 The round arrow next to a change goes back to what Clippy proposed. Like every change of
 the plan, it reaches the song when you press the orange button.
 
-Clippy stores these choices in the song file when you save the song. After you reopen it,
-Clippy still knows what is yours. It has to listen again, because it does not store the
-measurements. In a song from Clippy 1.00 there are no such notes, so all of Clippy's devices
-in it count as yours.
+Clippy stores these choices in the song file when you save the song, together with the level
+that Check found. After you reopen it, Clippy still knows what is yours. It has to listen
+again, because it does not store the measurements. In a song from Clippy 1.00 there are no
+such notes, so all of Clippy's devices in it count as yours.
 
 ## Faults, wishes and what you hear
 

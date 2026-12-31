@@ -629,6 +629,46 @@ do
   t.eq(miss(-10, 0, { level = false, limiter = true }), "0.0 1.0", "check: each on its own")
   local silent = spectrum(nil, { lufs = -120, silent = true })
   t.eq((master.miss(silent, -14, all)), 0, "check: silence has no level to correct")
+
+  -- What Check found stays for as long as the mix is the same.
+  local function mix(lufs, bass)
+    return {
+      spectrum(nil, { lufs = bass }),
+      measure.silence(),
+      spectrum(nil, { lufs = lufs }),
+    }
+  end
+  local level = master.correct(nil, 2, 0.4, -14, mix(-12.6, -20), 3)
+  level = master.correct(level, 0.5, 0, -14, mix(-12.6, -20), 3)
+  near(level.correction, 2.5, 0.001, "level: the passes add up")
+  near(level.overshoot, 0.4, 0.001, "level: for the peaks too")
+  local kept = assert(master.keep(level, -14, mix(-12.6, -20), 3))
+  near(kept.correction, 2.5, 0.001, "level: it stays for the same mix")
+  near(kept.overshoot, 0.4, 0.001, "level: with what it knows about the peaks")
+  kept = assert(master.keep(level, -14, mix(-12.4, -20.1), 3))
+  near(-14 + 12.4 + kept.correction, 1.1, 0.001, "level: a small difference moves no device")
+  t.eq(master.keep(level, -14, mix(-11.6, -20), 3), nil, "level: another mix needs another one")
+  t.eq(master.keep(level, -14, mix(-12.6, -18), 3), nil, "level: so does another track level")
+  t.eq(master.keep(level, -9, mix(-12.6, -20), 3), nil, "level: and another target")
+  t.eq(master.keep(nil, -14, mix(-12.6, -20), 3), nil, "level: there may be none")
+  local more, fewer = mix(-12.6, -20), mix(-12.6, -20)
+  more[2] = spectrum(nil, { lufs = -30 })
+  t.eq(master.keep(level, -14, more, 3), nil, "level: a track that makes a sound now")
+  fewer[1] = measure.silence()
+  t.eq(master.keep(level, -14, fewer, 3), nil, "level: a track that is silent now")
+  level = master.correct(nil, 40, 40, -14, mix(-12.6, -20), 3)
+  near(-14 + 12.6 + level.correction, master.MAX_BOOST_DB, 0.001, "level: no more than the boost")
+  near(level.overshoot, 5, 0.001, "level: no lower than the lowest limiter")
+  level = { correction = -900, overshoot = -900, target = -14, heard = { [1] = -20, [3] = -12.6 } }
+  kept = assert(master.keep(level, -14, mix(-12.6, -20), 3))
+  near(-14 + 12.6 + kept.correction, master.MAX_TRIM_DB, 0.001, "level: odd notes are cut to size")
+  near(kept.overshoot, 0, 0.001, "level: and so is what they say about the peaks")
+  moves = master.moves(spectrum(nil, { lufs = -12.6 }), { target_lufs = -14, correction = 2.5 })
+  t.check(
+    find(moves, "loudness").evidence:find "Check found the mix 2.5 dB too quiet" ~= nil,
+    "level: the plan says why it boosts a loud mix"
+  )
+
   t.eq(master.target("loud").lufs, -9, "master: targets by id")
   t.eq(master.target("nonsense").lufs, -14, "master: an unknown target is the default")
 end

@@ -7,7 +7,6 @@
 local t = require "tests.helper"
 local fake = require "tests.fake"
 local board = require "src.board"
-local devices = require "src.devices"
 local hand = require "src.hand"
 local measure = require "src.dsp.measure"
 local plan_lib = require "src.plan"
@@ -65,58 +64,9 @@ local function replan(s)
   hand.place(s.plan, s.written)
 end
 
----What src/apply.lua does to the song, on the stand-in.
 ---@param s FakeSession
 local function apply(s)
-  local now = {}
-  for _, track_plan in ipairs(s.plan.tracks) do
-    local old = {}
-    for _, device in ipairs(s.info.tracks[track_plan.track].devices) do
-      old[device.display_name] = device
-    end
-    local chain, records = {}, {}
-    for _, spec in ipairs((devices.build(track_plan))) do
-      local device = old[spec.name]
-      if device then
-        for _, param in ipairs(spec.params) do
-          device.values[param.index] = param.value
-        end
-      else
-        device = fake.applied(spec)
-      end
-      chain[#chain + 1] = device
-      local record = {
-        key = spec.key,
-        asked = {},
-        values = hand.copy(device.values),
-        seen = hand.copy(device.values),
-        moves = {},
-        labels = {},
-        edited = {},
-        bands = {},
-      }
-      for i, move in ipairs(spec.moves) do
-        record.moves[i] = move.id
-        record.labels[move.id] = move.label
-        record.edited[move.id] = move.hand
-      end
-      for band, moves in pairs(spec.bands or {}) do
-        record.bands[band] = {}
-        for i, move in ipairs(moves) do
-          record.bands[band][i] = move.id
-        end
-      end
-      records[spec.name] = record
-    end
-    for name, record in pairs(s.written[track_plan.track] or {}) do
-      if record.gone and not records[name] then
-        records[name] = record
-      end
-    end
-    s.info.tracks[track_plan.track].devices = chain
-    now[track_plan.track] = records
-  end
-  s.written = now
+  s.written = fake.apply(s.info, s.plan, s.written)
   hand.settle(s.edits)
 end
 

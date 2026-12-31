@@ -167,6 +167,42 @@ do
   }
   t.check(text:find "^I listened to the busiest part" ~= nil, "plan: it starts with what was heard")
 
+  -- Clippy's devices are in the song, and Listen measured the mix without them.
+  local function again(clipped, present)
+    return lines.plan {
+      listened = true,
+      clipped = clipped,
+      findings = {
+        { track = "Kick", label = "Mud", text = "x" },
+        { track = "Bass", label = "Mud", text = "x" },
+        { track = "Mst", label = "Loudness", text = "y" },
+      },
+      moves = 3,
+      tracks = 3,
+      notes = {},
+      present = present,
+    }
+  end
+  mood, text = again(676, { faults = 3, limiter = true, checked = false, waiting = {} })
+  t.eq(mood, "happy", "again: the clipping without my devices is no alarm")
+  t.check(text:find "measured the song without my devices" ~= nil, "again: says what it heard")
+  t.check(text:find "Without them, your master clips" ~= nil, "again: also about the clipping")
+  t.check(text:find "all of them are in the song already" ~= nil, "again: the faults are not new")
+  t.check(text:find "nothing new to apply" ~= nil, "again: and there is nothing to apply")
+  t.check(text:find "Shall I check the result%?$" ~= nil, "again: the next step is Check")
+  mood, text = again(0, { faults = 3, limiter = true, checked = true, waiting = {} })
+  t.check(text:find "Shall I" == nil, "again: no question after Check")
+  mood, text = again(0, { faults = 2, limiter = true, checked = false, waiting = { "Mst" } })
+  t.eq(mood, "idle", "again: something is left to do")
+  t.check(text:find "holds the changes for 2 of them" ~= nil, "again: what is done is counted")
+  t.check(
+    text:find "changes on Mst that are not in the song yet" ~= nil,
+    "again: the rest is named"
+  )
+  t.check(text:find "Shall I apply them%?$" ~= nil, "again: with the question last")
+  mood = again(676, { faults = 2, limiter = false, checked = false, waiting = { "Mst" } })
+  t.eq(mood, "clipped", "again: without my limiter the master does clip")
+
   local function complaint(added, removed, tracks)
     return lines.complaint(
       "Muddy",
