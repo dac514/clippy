@@ -150,6 +150,9 @@ modules. These rules hold the design together:
 - **Notes in the song file** are plain data from a file that anyone may have made. Read them
   only through `src/notes.lua`, which checks every field. Never load them as Lua code. A new
   field needs a check there and a case in `tests/notes_test.lua`.
+- **Check does not end on a complaint.** It corrects the loudness and the peaks on the master
+  itself (`master.miss`). When it cannot, `lines.checked` says why and what the user can do.
+  The red face is only for a master that clips.
 - **Take it back** restores the tool's own record of its devices, each at the place in the
   chain that it had. It must not depend on Renoise's undo history.
 - **The tool stands alone.** Nothing that the user sees names an outside source for the
@@ -331,6 +334,9 @@ modules. These rules hold the design together:
 - Lua's `assert` returns all of its arguments. A helper that ends in `return assert(x, "text")`
   passes the text on as an extra argument to a call such as `f(helper())`.
 - Reading a parameter takes about 1.4 microseconds.
+- The volume fader of a track (`postfx_volume`) comes after all of its devices. On the master
+  a fader above 0 dB lifts the peaks over the ceiling of any limiter in the chain.
+  `src/rules/master.lua` therefore sets Clippy's limiter lower by the same amount.
 - Device parameters are addressed by index, because EQ parameter names contain the
   frequency. EQ 10: gain 1-10, frequency 11-20 in Hz, bandwidth 21-30 in octaves. Band 1 is a
   low shelf and band 10 a high shelf. Digital Filter: type 3 is high-pass, and resonance

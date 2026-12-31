@@ -53,6 +53,7 @@ local LOW_BOOST_BELOW_HZ = 150
 ---@field edits HandEdits? What the user changed about Clippy's devices in Renoise.
 ---@field target_lufs number? Default: the first target of `src/rules/master.lua`.
 ---@field correction number? Loudness correction from the before and after check.
+---@field overshoot number? How far the last checks found the peaks over the ceiling, in dB.
 ---@field reference Measurement? A reference track to match the master to.
 
 local hz = plan_lib.hz
@@ -466,6 +467,8 @@ function M.build(info, opts)
         ipairs(master.moves(m_master, {
           target_lufs = target,
           correction = opts.correction,
+          fader_db = track.fader_db,
+          overshoot = opts.overshoot,
           reference = opts.reference ~= nil,
         }))
       do

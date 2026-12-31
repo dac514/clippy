@@ -593,6 +593,42 @@ do
   t.check(maybe(moves, "dc") ~= nil, "master: DC offset is removed")
   moves = master.moves(spectrum(nil, { lufs = -20 }), { target_lufs = -14, correction = 1.5 })
   near(find(moves, "loudness").boost_db, 7.5, 0.01, "master: the check can correct the boost")
+
+  -- The master fader comes after the limiter.
+  local plain = spectrum(nil, { lufs = -16 })
+  local function limiter(opts)
+    opts.target_lufs = -14
+    return find(master.moves(plain, opts), "loudness")
+  end
+  near(limiter({}).ceiling_db, -1, 0.001, "fader: at 0 dB the limiter stops at the ceiling")
+  local lower = limiter { fader_db = 0.931 }
+  near(lower.ceiling_db, -1.931, 0.001, "fader: above 0 dB the limiter stops lower")
+  t.check(lower.evidence:find "fader adds 0.9 dB" ~= nil, "fader: and the plan says why")
+  near(limiter({ fader_db = -4 }).ceiling_db, -1, 0.001, "fader: below 0 dB nothing changes")
+  lower = limiter { fader_db = 0.5, overshoot = 1.2 }
+  near(lower.ceiling_db, -2.7, 0.001, "fader: what Check found comes on top")
+  t.check(lower.evidence:find "1.2 dB too high" ~= nil, "fader: and is named")
+  near(limiter({ overshoot = 40 }).ceiling_db, -6, 0.001, "fader: the limiter has a lowest stop")
+  local info = { bpm = 120, tracks = { track(1, "Mst", "master") } }
+  info.tracks[1].fader_db = 2
+  local built = planner.build(info, { roles = { "master" }, measurements = { plain } })
+  near(find(tp(built, 1).moves, "loudness").ceiling_db, -3, 0.001, "fader: the planner reads it")
+
+  -- What Check corrects.
+  local all = { level = true, limiter = true }
+  local function miss(lufs, peak, may)
+    local louder, over =
+      master.miss(spectrum(nil, { lufs = lufs, peak_db = peak }), -14, may or all)
+    return ("%.1f %.1f"):format(louder, over)
+  end
+  t.eq(miss(-14.3, -0.9), "0.0 0.0", "check: close enough is left alone")
+  t.eq(miss(-14.0, -0.1), "0.0 0.9", "check: peaks over the ceiling are corrected")
+  t.eq(miss(-16.0, -3.0), "2.0 0.0", "check: so is the loudness")
+  t.eq(miss(-10.0, 0), "-4.0 1.0", "check: and both at once")
+  t.eq(miss(-10, 0, { level = false, limiter = false }), "0.0 0.0", "check: not what the user set")
+  t.eq(miss(-10, 0, { level = false, limiter = true }), "0.0 1.0", "check: each on its own")
+  local silent = spectrum(nil, { lufs = -120, silent = true })
+  t.eq((master.miss(silent, -14, all)), 0, "check: silence has no level to correct")
   t.eq(master.target("loud").lufs, -9, "master: targets by id")
   t.eq(master.target("nonsense").lufs, -14, "master: an unknown target is the default")
 end

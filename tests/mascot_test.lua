@@ -193,7 +193,7 @@ do
     peak = -1.0,
     clipped = 0,
     target = -14,
-    ceiling = -1,
+    limiter = "mine",
     lines = { "Kick, 323 Hz: planned -6.0 dB, measured -5.3 dB." },
     adjusting = false,
   }
@@ -202,22 +202,46 @@ do
     text:find "on target" ~= nil and text:find "measured %-5.3 dB" ~= nil,
     "checked: reports the numbers"
   )
-  mood = lines.checked {
+  mood, text = lines.checked {
     lufs = -9,
     peak = 0,
+    over = 1,
     clipped = 12,
     target = -14,
-    ceiling = -1,
+    limiter = "off",
     lines = {},
     adjusting = false,
   }
-  t.eq(mood, "clipped", "checked: over the ceiling")
+  t.eq(mood, "clipped", "checked: the red face is for a master that clips")
+  t.check(text:find "Tick it on the master" ~= nil, "checked: and it says what to do")
+  local function too_high(limiter, adjusting)
+    return lines.checked {
+      lufs = -14,
+      peak = -0.1,
+      over = 0.9,
+      clipped = 0,
+      target = -14,
+      limiter = limiter,
+      lines = {},
+      adjusting = adjusting,
+    }
+  end
+  mood, text = too_high("mine", false)
+  t.eq(mood, "idle", "checked: high peaks without clipping are no alarm")
+  t.check(text:find "0.9 dB higher than I want" ~= nil, "checked: they are named")
+  t.check(text:find "after my limiter" ~= nil, "checked: with the cause")
+  t.check(text:find "on target" == nil, "checked: and it is not called on target")
+  mood, text = too_high("yours", false)
+  t.check(text:find "You set the limiter yourself" ~= nil, "checked: the user's limiter stays")
+  mood, text = too_high("mine", true)
+  t.eq(mood, "listening", "checked: high peaks are corrected in another pass")
+  t.check(text:find "after my limiter" == nil, "checked: no advice while Clippy still works on it")
   mood = lines.checked {
     lufs = -17,
     peak = -3,
     clipped = 0,
     target = -14,
-    ceiling = -1,
+    limiter = "mine",
     lines = {},
     adjusting = true,
   }
@@ -227,7 +251,7 @@ do
     peak = -6,
     clipped = 0,
     target = -14,
-    ceiling = -1,
+    limiter = "mine",
     lines = {},
     adjusting = false,
     stuck = true,

@@ -124,7 +124,8 @@ The **Settings** button at the bottom opens them.
 
 - **Strength** scales every cut and boost: Gentle is 60%, Normal is 100%, Bold is 140%.
 - **Loudness** is the target for the master: Streaming (-14 LUFS), Loud (-9 LUFS) or Dynamic
-  (-18 LUFS). The peak ceiling is -1 dB.
+  (-18 LUFS). The peak ceiling is -1 dB, also
+  when your master fader is above 0 dB.
 - **Listen to** sets what Clippy plays when it listens.
   - **The busiest part** is about 30 seconds in a row in which the most tracks play. Clippy
     finds it, marks it in the pattern sequencer and names it in its report. A track that

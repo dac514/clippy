@@ -31,6 +31,7 @@ local M = {}
 ---@field samples string[] Names of their samples.
 ---@field has_reverb boolean
 ---@field soloed boolean? The user soloed this track (src/solo.lua).
+---@field fader_db number? Only the master: its fader, which comes after all devices.
 ---@field devices SongDevice[]
 
 ---@class SongInfo

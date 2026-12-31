@@ -38,8 +38,9 @@ local M = {}
 ---@field listened { range: "song"|"busy"|"pattern", first: integer, last: integer, total: integer }? What the last Listen rendered, as positions in the sequence. Check renders the same.
 ---@field reference Measurement?
 ---@field reference_name string?
----@field correction number
----@field passes integer Loudness correction passes done by Check.
+---@field correction number What Check adds to the level, in dB, to reach the loudness.
+---@field overshoot number How far Check found the peaks over the ceiling, in dB.
+---@field passes integer Correction passes done by Check.
 ---@field plan Plan?
 ---@field selected integer Track index.
 ---@field busy "listening"|"checking"|nil
@@ -64,6 +65,7 @@ local S = {
   target = "streaming",
   range = "busy",
   correction = 0,
+  overshoot = 0,
   passes = 0,
   selected = 1,
   mood = "idle",
@@ -166,6 +168,7 @@ local function build(edits)
     edits = edits,
     target_lufs = master.target(S.target).lufs,
     correction = S.correction,
+    overshoot = S.overshoot,
     reference = S.reference,
   })
 end
@@ -222,6 +225,17 @@ local function end_comparison()
   end
 end
 
+---The user moved the fader of the master. It comes after all devices, so the
+---limiter must follow it, and the last Check does not count any more.
+---@param a SongInfo
+---@param b SongInfo
+---@return boolean
+local function fader_moved(a, b)
+  local index = master_index()
+  local old, new = a.tracks[index], b.tracks[index]
+  return old ~= nil and new ~= nil and math.abs((old.fader_db or 0) - (new.fader_db or 0)) > 0.01
+end
+
 ---@param a SongInfo
 ---@param b SongInfo
 ---@return boolean
@@ -271,6 +285,7 @@ function M.sync()
     return true
   end
   local events, moved = hand.sync(info, S.written, S.edits)
+  moved = moved or fader_moved(S.info, info)
   if not moved and same_devices(S.info, info) then
     return false
   end
@@ -415,7 +430,7 @@ function M.refresh(why)
     S.noticed = {}
     S.measurements, S.after, S.comparisons = nil, nil, {}
     S.listened = nil
-    S.correction, S.passes = 0, 0
+    S.correction, S.overshoot, S.passes = 0, 0, 0
     apply.reset()
   end
   track_objects = {}
@@ -684,7 +699,7 @@ end
 ---@param id string
 function M.set_target(id)
   S.target = master.target(id).id
-  S.correction, S.passes = 0, 0
+  S.correction, S.overshoot, S.passes = 0, 0, 0
   replan()
   changed()
 end
@@ -769,7 +784,7 @@ function M.listen()
       S.measurements = measurements
       S.listened = heard
       S.after, S.comparisons = nil, {}
-      S.correction, S.passes = 0, 0
+      S.correction, S.overshoot, S.passes = 0, 0, 0
       S.guesses = roles_lib.guess_all(assert(S.info), measurements)
       replan()
       say(lines.plan(summary()))
@@ -819,8 +834,8 @@ function M.apply()
 end
 
 ---Render and measure again with Clippy's devices, and compare. On the
----master the limiter boost is corrected until the loudness is on target,
----over at most `MAX_PASSES` passes.
+---master the level and the limiter are corrected until the loudness is on
+---target and the peaks are under the ceiling, over at most `MAX_PASSES` passes.
 ---@return boolean started
 function M.check()
   if S.busy or not in_sync() then
@@ -880,27 +895,27 @@ function M.check()
       end
       local m = after[index]
       local target = M.target_lufs()
-      local error_db = target - m.lufs
       local master_plan = plan_lib.find(S.plan, index)
-      local limited, hands_off = false, false
+      local limiter, hands_off = "off", false ---@type "off"|"mine"|"yours"
       for _, move in ipairs(master_plan and plan_lib.active(master_plan) or {}) do
-        if move.id == "loudness" then
-          limited = true
+        if move.device == "maximizer" then
+          limiter = move.hand and "yours" or "mine"
         end
         if move.hand and (move.device == "maximizer" or move.device == "gainer") then
           hands_off = true
         end
       end
-      local adjusting = limited
-        and not hands_off
-        and not m.silent
-        and math.abs(error_db) > 0.5
-        and S.passes < M.MAX_PASSES
+      local louder, over = master.miss(m, target, {
+        level = limiter ~= "off" and not hands_off,
+        limiter = limiter == "mine",
+      })
+      local adjusting = (louder ~= 0 or over ~= 0) and S.passes < M.MAX_PASSES
       local stuck = false
       if adjusting then
         local before = plan_lib.signature(S.plan)
         S.passes = S.passes + 1
-        S.correction = S.correction + error_db
+        S.correction = S.correction + louder
+        S.overshoot = S.overshoot + over
         replan()
         -- The limiter and the trim have limits. When the new plan asks for
         -- the same devices as the last one, another pass would change nothing.
@@ -913,7 +928,10 @@ function M.check()
         peak = m.peak_db,
         clipped = m.clipped,
         target = target,
-        ceiling = master.CEILING_DB,
+        over = m.peak_db - master.CEILING_DB > master.PEAK_SLACK_DB
+            and m.peak_db - master.CEILING_DB
+          or nil,
+        limiter = limiter,
         lines = report,
         adjusting = adjusting,
         stuck = stuck,
@@ -1061,7 +1079,7 @@ function M.set_reference_file(path, name)
       say(lines.problem "The reference is silent.")
     else
       S.reference, S.reference_name = m, name
-      S.correction, S.passes = 0, 0
+      S.correction, S.overshoot, S.passes = 0, 0, 0
       replan()
       say(lines.reference(name, m.lufs))
     end
@@ -1089,7 +1107,7 @@ end
 
 function M.clear_reference()
   S.reference, S.reference_name = nil, nil
-  S.correction, S.passes = 0, 0
+  S.correction, S.overshoot, S.passes = 0, 0, 0
   replan()
   say(lines.plan(summary()))
   changed()

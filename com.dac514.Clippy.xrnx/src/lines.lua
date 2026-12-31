@@ -250,12 +250,24 @@ end
 ---@field peak number
 ---@field clipped integer
 ---@field target number
----@field ceiling number
+---@field over number? How far the peaks are over the ceiling, in dB, when they are.
+---@field limiter "off"|"mine"|"yours" Who set the limiter on the master.
 ---@field lines string[] Per-move results, most telling first.
 ---@field adjusting boolean True while the loudness is corrected with another pass.
 ---@field stuck boolean? True when the limiter and the level cannot go further.
 ---@field hands_off boolean? True when the user set the limiter or the level.
 
+-- Why the peaks can stay too high after Check has done what it can. Each text
+-- says what the user can do.
+local WHY_OVER = {
+  off = "My limiter is not in the plan. Tick it on the master to keep the peaks down.",
+  yours = "You set the limiter yourself, so I leave it as it is. "
+    .. "The round arrow next to it brings my setting back.",
+  mine = "Something after my limiter on the master makes the sound louder. Turn that down.",
+}
+
+---The red face is only for a master that clips. Everything else is a result
+---that Clippy explains, not an alarm.
 ---@param s CheckSummary
 ---@return Mood, string
 function M.checked(s)
@@ -265,20 +277,26 @@ function M.checked(s)
     s.lufs,
     s.peak
   )
-  if s.clipped > 0 or s.peak > s.ceiling + 0.3 then
-    mood = "clipped"
-    parts[#parts + 1] = "That is over the ceiling."
-  elseif math.abs(s.lufs - s.target) <= 0.7 then
-    parts[#parts + 1] = "That is on target."
-  else
+  local on_target = math.abs(s.lufs - s.target) <= 0.7
+  if not on_target then
     parts[#parts + 1] = ("The target is %.1f LUFS."):format(s.target)
+  end
+  if s.clipped > 0 or s.over then
+    mood = s.clipped > 0 and "clipped" or "idle"
+    parts[#parts + 1] = s.clipped > 0 and "The master still clips."
+      or ("The peaks are %.1f dB higher than I want."):format(s.over)
+    if not s.adjusting then
+      parts[#parts + 1] = WHY_OVER[s.limiter]
+    end
+  elseif on_target then
+    parts[#parts + 1] = "That is on target."
   end
   if s.adjusting then
     parts[#parts + 1] = "I am adjusting the level and will measure again."
     mood = "listening"
-  elseif s.hands_off and math.abs(s.lufs - s.target) > 0.7 then
+  elseif s.hands_off and not on_target then
     parts[#parts + 1] = "You set the level on the master yourself, so I leave it as it is."
-  elseif s.stuck then
+  elseif s.stuck and not on_target then
     parts[#parts + 1] = "The limiter and the level are at their limits, so I cannot get closer."
   end
   for i = 1, math.min(2, #s.lines) do

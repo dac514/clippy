@@ -132,6 +132,12 @@ function M.read(song, previous)
       soloed = track.type ~= renoise.Track.TRACK_TYPE_MASTER and track.solo_state or false,
       devices = {},
     }
+    if entry.type == "master" then
+      -- An automated fader has no one value. Check finds out what it does to the peaks.
+      local fader = track.postfx_volume
+      entry.fader_db = (fader.is_automated or fader.value <= 0) and 0
+        or 20 * math.log10(fader.value)
+    end
     local chain, names = track.devices, {}
     for i = 2, #chain do
       names[i] = chain[i].display_name
