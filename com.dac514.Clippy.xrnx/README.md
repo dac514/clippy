@@ -77,6 +77,13 @@ Sometimes the spectrum suggests what a track is. The plan then shows a guess wit
 mark, such as **Bass?**. A guess changes nothing until you confirm it. Click the track and
 set what it is.
 
+The first entry of that list is Clippy's own choice, marked **(automatic)**. Pick it to
+undo your choice.
+
+A group is a plain group, or a drum group when its members are drums. You can also set a
+group to an instrument. That fits a group of layers of one instrument, such as two basses
+or three takes of a vocal.
+
 ## Settings
 
 The **Settings** button at the bottom opens them.

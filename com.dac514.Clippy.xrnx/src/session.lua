@@ -90,19 +90,24 @@ function M.is_asking(index)
   return S.chosen[index] == nil and guess ~= nil and guess.confidence < roles_lib.ASK_BELOW
 end
 
----The role that the plan uses for a track. A weak guess does not count: the
----track gets the general rules ("other") until the user sets what it is.
+---The role that Clippy gives a track by itself. A weak guess does not count:
+---the track gets the general rules ("other") until the user sets what it is.
 ---@param index integer
 ---@return string
-function M.role(index)
-  if S.chosen[index] then
-    return S.chosen[index]
-  end
+function M.automatic_role(index)
   local guess = S.guesses[index]
-  if not guess or M.is_asking(index) then
+  if not guess or guess.confidence < roles_lib.ASK_BELOW then
     return "other"
   end
   return guess.role
+end
+
+---The role that the plan uses for a track: what the user set, or else what
+---Clippy decided.
+---@param index integer
+---@return string
+function M.role(index)
+  return S.chosen[index] or M.automatic_role(index)
 end
 
 ---The role that a weak guess points to, when there is one. The dialog shows
@@ -236,6 +241,19 @@ function M.set_role(index, role)
     return
   end
   S.chosen[index] = role
+  S.switches[index] = nil -- the moves of another role have other ids
+  replan()
+  say(lines.plan(summary()))
+  changed()
+end
+
+---Forget what the user set for a track, so that Clippy decides again.
+---@param index integer
+function M.reset_role(index)
+  if S.chosen[index] == nil then
+    return
+  end
+  S.chosen[index] = nil
   S.switches[index] = nil -- the moves of another role have other ids
   replan()
   say(lines.plan(summary()))

@@ -48,9 +48,11 @@ local BOLDNESS_LABELS = { "Gentle", "Normal", "Bold" }
 local RANGES = { "song", "pattern" }
 local RANGE_LABELS = { "The whole song", "The current pattern" }
 
--- Roles that each kind of track can have.
+-- Roles that each kind of track can have. A group is a plain group or a drum
+-- group by itself. It can also be any instrument, because a group of layers
+-- of one instrument, such as two basses, sounds like that instrument.
 local ROLE_CHOICES = {
-  group = { "drums", "bus" },
+  group = { "bus" },
   send = { "reverb", "send" },
   master = { "master" },
   sequencer = {},
@@ -58,6 +60,9 @@ local ROLE_CHOICES = {
 for _, role in ipairs(rulebook.role_order) do
   if role ~= "master" and role ~= "send" and role ~= "reverb" and role ~= "bus" then
     table.insert(ROLE_CHOICES.sequencer, role)
+    if role ~= "other" then
+      table.insert(ROLE_CHOICES.group, role == "drums" and 2 or #ROLE_CHOICES.group + 1, role)
+    end
   end
 end
 
@@ -411,13 +416,17 @@ function M.build(app)
       vb:text { id = "is_a", text = "is a" },
       vb:popup {
         id = "role",
-        width = 140,
+        width = 170,
         items = { "-" },
         value = 1,
-        tooltip = "What this track is. My rules depend on it.",
+        tooltip = "What this track is. My rules depend on it.\n"
+          .. "The first entry is my own choice. Pick it to undo yours.",
         notifier = act(function(value)
-          if role_choices[value] then
-            session.set_role(S.selected, role_choices[value])
+          if value == 1 and #role_choices > 1 then
+            session.reset_role(S.selected)
+            update()
+          elseif role_choices[value - 1] then
+            session.set_role(S.selected, role_choices[value - 1])
           end
         end),
       },
@@ -527,18 +536,25 @@ function M.build(app)
       views.title.text = fit(track.name, 24)
       views.title.tooltip = track.name
       role_choices = ROLE_CHOICES[track.type] or ROLE_CHOICES.sequencer
-      local labels = {}
+      -- The first entry is Clippy's own choice. Picking it undoes the user's.
+      local labels = { planner.role_label(session.automatic_role(track.index)) .. " (automatic)" }
       for i, id in ipairs(role_choices) do
-        labels[i] = planner.role_label(id)
+        labels[i + 1] = planner.role_label(id)
+      end
+      local chosen = S.chosen[track.index]
+      if #role_choices == 1 then
+        labels = { planner.role_label(role) }
       end
       views.role.items = labels
-      views.role.value = index_of(role_choices, role) or 1
+      views.role.value = (chosen and #role_choices > 1)
+          and ((index_of(role_choices, chosen) or 0) + 1)
+        or 1
       views.role.active = #role_choices > 1 and not busy
       views.is_a.text = (track.type == "master") and "is the" or "is a"
       local guess = S.guesses[track.index]
       local why = guess and guess.why or ""
       if S.chosen[track.index] then
-        why = "You set this."
+        why = "You set this. Pick the first entry of the list to let me decide again."
       elseif session.guessed(track.index) then
         why = ('My guess is "%s". %s'):format(planner.role_label(session.guessed(track.index)), why)
       end

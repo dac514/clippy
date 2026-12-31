@@ -493,6 +493,31 @@ do -- A group does not repeat the cut that a member already gets.
   t.check(not planner.is_inside(grouped, grouped.tracks[3], 2), "is_inside: not a member")
 end
 
+do -- A group of layers of one instrument can take that instrument's rules.
+  local layered = {
+    bpm = 120,
+    tracks = {
+      track(1, "Vox take 1", nil, { parent = 3, depth = 1 }),
+      track(2, "Vox take 2", nil, { parent = 3, depth = 1 }),
+      track(3, "Vocals", "group"),
+      track(4, "Mst", "master"),
+    },
+  }
+  local as_group = planner.build(layered, { roles = { "vocal", "vocal", "bus", "master" } })
+  t.check(
+    maybe(tp(as_group, 3).moves, "cleanup") == nil,
+    "group role: a plain group has no vocal rules"
+  )
+  local as_vocal = planner.build(layered, { roles = { "vocal", "vocal", "vocal", "master" } })
+  local cleanup = find(tp(as_vocal, 3).moves, "cleanup")
+  t.check(
+    cleanup.on and cleanup.device == "filter",
+    "group role: a vocal group gets the vocal high-pass"
+  )
+  t.eq(tp(as_vocal, 3).role, "vocal", "group role: the plan keeps the role")
+  t.eq(tp(as_vocal, 3).type, "group", "group role: and the track is still a group")
+end
+
 do -- A complaint does not make a group repeat a member's cut either.
   local grouped = {
     bpm = 120,
