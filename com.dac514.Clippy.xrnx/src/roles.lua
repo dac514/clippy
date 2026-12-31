@@ -158,32 +158,6 @@ function M.from_name(name)
   return nil
 end
 
----All roles that a free text mentions, in the order of the keyword table.
----@param text string
----@return string[]
-function M.mentioned(text)
-  local words, joined = words_of(text)
-  local padded = " " .. joined .. " "
-  local found = {}
-  for _, entry in ipairs(KEYWORDS) do
-    local hit = false
-    for _, phrase in ipairs(entry.phrases or {}) do
-      if padded:find(" " .. phrase .. " ", 1, true) then
-        hit = true
-      end
-    end
-    for _, word in ipairs(words) do
-      if contains(entry.words, word) then
-        hit = true
-      end
-    end
-    if hit then
-      found[#found + 1] = entry.role
-    end
-  end
-  return found
-end
-
 ---@param name string
 ---@return boolean
 local function is_reverb_name(name)

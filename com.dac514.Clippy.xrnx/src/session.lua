@@ -650,12 +650,6 @@ function M.stage()
   return flow.stage(M.flow())
 end
 
----@return boolean bypassed True when all of Clippy's devices are bypassed.
-function M.is_bypassed()
-  local count, bypassed = apply.count(song())
-  return count > 0 and bypassed == count
-end
-
 ---Use a WAV file as the reference track.
 ---@param path string
 ---@param name string? Shown in the dialog. Default: the file name.
