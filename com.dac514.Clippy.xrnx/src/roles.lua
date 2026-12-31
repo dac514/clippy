@@ -286,6 +286,32 @@ function M.guess_all(info, measurements)
   return guesses
 end
 
+---The tracks whose role is a weak guess that the user has not settled. They get
+---the general rules. A track that Clippy did not hear is left out, because its
+---role does not matter yet. What Clippy says and what the plan marks both come from
+---here, so the two always agree.
+---@param info SongInfo
+---@param guesses table<integer, RoleGuess>
+---@param chosen table<integer, string> Roles that the user set.
+---@param measurements table<integer, Measurement>?
+---@return { track: integer, name: string, guess: string? }[] unsure In song order. `guess` is nil when nothing gives a hint.
+function M.unsure(info, guesses, chosen, measurements)
+  local out = {}
+  for _, track in ipairs(info.tracks) do
+    local guess = guesses[track.index]
+    local m = (measurements or {})[track.index]
+    local heard = m ~= nil and not m.silent
+    if heard and guess and chosen[track.index] == nil and guess.confidence < M.ASK_BELOW then
+      out[#out + 1] = {
+        track = track.index,
+        name = track.name,
+        guess = guess.role ~= "other" and guess.role or nil,
+      }
+    end
+  end
+  return out
+end
+
 ---@param role string
 ---@return boolean
 function M.is_drum(role)

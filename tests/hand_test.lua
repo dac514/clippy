@@ -465,6 +465,23 @@ do -- A problem that shares a device with an edit, and two problems on one move.
     "problems: and says so"
   )
   t.eq(assert(move(s, 1, "clang")).problems[1], "clangy_hats", "problems: one problem, one id")
+  local rows = board.rows(s.info, s.plan)
+  t.eq(
+    table.concat(rows[1].blocks[1].problems, " "),
+    "clangy_hats muddy",
+    "problems: the block carries them"
+  )
+  local touched = board.touched(rows, s.plan, "clangy_hats")
+  t.eq(#touched, 1, "problems: one track was changed for the hats")
+  t.eq(touched[1].name, "Hats", "problems: and it is the hats")
+  t.eq(#board.touched(rows, s.plan, "harsh"), 0, "problems: a problem that was not picked")
+
+  -- A problem that takes boosts out instead of adding something.
+  s.opts.complaints = { { problem = "dull" }, { problem = "hissy" } }
+  replan(s)
+  rows = board.rows(s.info, s.plan)
+  t.check(not assert(move(s, 1, "brighter")).on, "problems: hissy takes the boost out")
+  t.eq(board.touched(rows, s.plan, "hissy")[1].name, "Hats", "problems: and we know where")
 end
 
 t.done()

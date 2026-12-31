@@ -97,14 +97,6 @@ local function song()
   return current
 end
 
----True when the role of a track is a weak guess that the user has not confirmed.
----@param index integer
----@return boolean
-function M.is_asking(index)
-  local guess = S.guesses[index]
-  return S.chosen[index] == nil and guess ~= nil and guess.confidence < roles_lib.ASK_BELOW
-end
-
 ---The role that Clippy gives a track by itself. A weak guess does not count:
 ---the track gets the general rules ("other") until the user sets what it is.
 ---@param index integer
@@ -125,16 +117,18 @@ function M.role(index)
   return S.chosen[index] or M.automatic_role(index)
 end
 
----The role that a weak guess points to, when there is one. The dialog shows
----it with a question mark.
----@param index integer
----@return string? role
-function M.guessed(index)
-  local guess = S.guesses[index]
-  if M.is_asking(index) and guess.role ~= "other" then
-    return guess.role
+---The tracks whose role is not settled, by track index: the role that a weak
+---guess points to, or false when nothing gives a hint. The plan marks them with
+---a question mark.
+---@return table<integer, string|false>
+function M.unsure()
+  local out = {}
+  for _, entry in
+    ipairs(S.info and roles_lib.unsure(S.info, S.guesses, S.chosen, S.measurements) or {})
+  do
+    out[entry.track] = entry.guess or false
   end
-  return nil
+  return out
 end
 
 ---@return integer? index of the master track
@@ -301,19 +295,9 @@ local function summary()
   if S.measurements and index and S.measurements[index] then
     clipped = S.measurements[index].clipped
   end
-  local asking
-  local unknown = 0
-  for _, track in ipairs(S.info.tracks) do
-    local guessed = M.guessed(track.index)
-    if guessed then
-      if asking then
-        asking.more = asking.more + 1
-      else
-        asking = { name = track.name, role = planner.role_label(guessed), more = 0 }
-      end
-    elseif M.is_asking(track.index) then
-      unknown = unknown + 1
-    end
+  local unsure = {}
+  for i, entry in ipairs(roles_lib.unsure(S.info, S.guesses, S.chosen, S.measurements)) do
+    unsure[i] = { name = entry.name, role = entry.guess and planner.role_label(entry.guess) }
   end
   return {
     listened = plan.listened,
@@ -321,8 +305,7 @@ local function summary()
     findings = planner.findings(plan),
     moves = moves,
     tracks = tracks,
-    asking = asking,
-    unknown = unknown,
+    unsure = unsure,
     pending = board.pending(board.rows(S.info, plan, M.role, S.written)),
     heard = S.listened
         and lines.heard(S.listened.range, S.listened.first, S.listened.last, S.listened.total)
@@ -530,18 +513,111 @@ function M.has_complaint(id, track)
   return false
 end
 
----Number of moves that complaints switched on.
----@return integer
-local function complaint_moves()
-  local n = 0
-  for _, track in ipairs(S.plan.tracks) do
-    for _, move in ipairs(track.moves) do
-      if move.kind == "complaint" and move.on then
-        n = n + 1
-      end
+---The problems of the whole mix have a colour each, which links them to what
+---they changed. A problem keeps its colour until it is taken out.
+M.PROBLEM_COLORS = 5
+
+local function color_problems()
+  local used = {}
+  for _, complaint in ipairs(S.complaints) do
+    if complaint.color then
+      used[complaint.color] = true
     end
   end
-  return n
+  for i, complaint in ipairs(S.complaints) do
+    if not complaint.track and not complaint.color then
+      local color = 1
+      while used[color] and color < M.PROBLEM_COLORS do
+        color = color + 1
+      end
+      if used[color] then
+        color = (i - 1) % M.PROBLEM_COLORS + 1 -- more problems than colours
+      end
+      complaint.color, used[color] = color, true
+    end
+  end
+end
+
+---The moves that are on, as a set of texts.
+---@param plan Plan
+---@return table<string, boolean>
+local function moves_on(plan)
+  local out = {}
+  for _, track in ipairs(plan.tracks) do
+    for _, move in ipairs(plan_lib.active(track)) do
+      out[track.track .. " " .. move.id] = true
+    end
+  end
+  return out
+end
+
+---What a problem changed, compared with the moves that were on before.
+---@param id string Problem id.
+---@param before table<string, boolean>
+---@return ComplaintResult
+local function result_of(id, before)
+  local plan = assert(S.plan)
+  local now = moves_on(plan)
+  local added, removed = 0, 0
+  for key in pairs(now) do
+    added = added + (before[key] and 0 or 1)
+  end
+  for key in pairs(before) do
+    removed = removed + (now[key] and 0 or 1)
+  end
+  local names = {}
+  for i, row in ipairs(board.touched(board.rows(assert(S.info), plan), plan, id)) do
+    names[i] = row.name
+  end
+  return { added = added, removed = removed, tracks = names }
+end
+
+---The problems of the whole mix that the user picked, for the dialog.
+---@param rows BoardRow[]
+---@return { id: string, label: string, color: integer, tracks: string[] }[]
+function M.problems(rows)
+  color_problems()
+  local out = {}
+  for _, complaint in ipairs(S.complaints) do
+    local problem = rulebook.problem(complaint.problem)
+    if problem and not complaint.track then
+      local names = {}
+      for i, row in ipairs(S.plan and board.touched(rows, S.plan, problem.id) or {}) do
+        names[i] = row.name
+      end
+      out[#out + 1] =
+        { id = problem.id, label = problem.label, color = complaint.color, tracks = names }
+    end
+  end
+  return out
+end
+
+---Select the next track that a problem changed something on. From the last one
+---it goes back to the first.
+---@param id string Problem id.
+---@return integer? track
+function M.next_track(id)
+  if not S.plan or not S.info then
+    return nil
+  end
+  local all = board.rows(S.info, S.plan)
+  local touched = board.touched(all, S.plan, id)
+  if #touched == 0 then
+    return nil
+  end
+  local place = {} ---@type table<integer, integer>
+  for i, row in ipairs(all) do
+    place[row.track] = i
+  end
+  local target = touched[1]
+  for _, row in ipairs(touched) do
+    if place[row.track] > (place[S.selected] or 0) then
+      target = row
+      break
+    end
+  end
+  M.select(target.track)
+  return target.track
 end
 
 ---Tell Clippy that something sounds wrong, or take that back when it was
@@ -569,10 +645,10 @@ function M.toggle_complaint(id, track)
       return
     end
   end
-  local before = complaint_moves()
+  local before = moves_on(assert(S.plan))
   S.complaints[#S.complaints + 1] = { problem = id, track = track }
   replan()
-  say(lines.complaint(problem.label, problem.text, complaint_moves() - before))
+  say(lines.complaint(problem.label, problem.text, result_of(id, before)))
   changed()
 end
 

@@ -22,6 +22,7 @@ local M = {}
 ---@field moves Move[]? The moves that the device carries out.
 ---@field off boolean? The device is in the song and switched off.
 ---@field hand boolean? The device holds settings that the user made in Renoise.
+---@field problems string[]? Ids of the problems that asked for something in this block.
 
 ---@class BoardRow
 ---@field track integer Track index.
@@ -200,13 +201,20 @@ function M.blocks(track, track_plan, written)
     if device then
       kind = devices.same(spec, device, (written or {})[spec.name]) and "keep" or "change"
     end
-    local hand = false
+    local hand, problems, seen = false, {}, {}
     for _, move in ipairs(spec.moves) do
       hand = hand or move.hand == true
+      for _, problem in ipairs(move.problems or {}) do
+        if not seen[problem] then
+          seen[problem] = true
+          problems[#problems + 1] = problem
+        end
+      end
     end
     blocks[#blocks + 1] = {
       kind = kind,
       hand = hand,
+      problems = problems,
       key = spec.key,
       title = spec.name:sub(#devices.MARK + 1),
       detail = long,
@@ -276,6 +284,30 @@ function M.rows(info, plan, role_of, written)
     rows[#rows + 1] = row
   end
   return rows
+end
+
+---The tracks that a problem changed something on, in the order of the rows.
+---@param rows BoardRow[]
+---@param plan Plan
+---@param problem string Problem id.
+---@return BoardRow[]
+function M.touched(rows, plan, problem)
+  local out = {}
+  for _, row in ipairs(rows) do
+    local track_plan = plan_lib.find(plan, row.track)
+    for _, move in ipairs(track_plan and track_plan.moves or {}) do
+      local here = false
+      for _, id in ipairs(move.problems or {}) do
+        here = here or id == problem
+      end
+      -- A problem can also take a change out, which leaves it disabled.
+      if here and (move.on or move.disabled) then
+        out[#out + 1] = row
+        break
+      end
+    end
+  end
+  return out
 end
 
 ---True when Apply would change the song.

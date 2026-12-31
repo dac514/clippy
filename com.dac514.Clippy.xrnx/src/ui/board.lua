@@ -48,6 +48,7 @@ local COLOR = {
   name_selected = { 255, 255, 255 },
   dim = { 132, 140, 158 },
   asking = { 236, 184, 76 },
+  ring = { 24, 26, 31, 255 },
   yours = { fill = { 60, 64, 74, 255 }, title = { 186, 192, 206 } },
   -- The picture of a device whose settings the user changed. Grey is the
   -- user's colour, so the block is half theirs and half Clippy's.
@@ -92,7 +93,8 @@ local COLOR = {
 ---@class BoardState
 ---@field selected integer Track index.
 ---@field busy_track integer? The track that is rendered right now.
----@field guessed table<integer, string> For a track whose role is a weak guess: the guessed role.
+---@field unsure table<integer, string|false> For a track whose role is not settled: the guessed role, or false when nothing gives a hint.
+---@field problem_color table<string, integer[]> The colour of each problem that the user picked.
 ---@field role_label fun(role: string): string
 
 ---@class BoardView
@@ -263,7 +265,8 @@ function M.new(vb, id, opts)
   ---@type BoardState
   local state = {
     selected = 0,
-    guessed = {},
+    unsure = {},
+    problem_color = {},
     role_label = function(role)
       return role
     end,
@@ -401,13 +404,21 @@ function M.new(vb, id, opts)
         local name_width = fit(set.name, row.name, LABEL_WIDTH - x - 10)
         local selected = row.track == state.selected
         place(set.name, x, top + 8, selected and COLOR.name_selected or COLOR.name)
-        local guess = state.guessed[row.track]
+        local guess = state.unsure[row.track]
         local asking = guess ~= nil
         local role = state.role_label(guess or row.role)
         if role:lower() == row.name:lower() and not asking then
           hide(set.role)
         else
-          local role_width = measure(set.role, role .. (asking and "?" or ""))
+          if asking then
+            role = guess and (role .. "?") or "?"
+          end
+          local role_width = measure(set.role, role)
+          if asking and x + name_width + 8 + role_width > LABEL_WIDTH - 6 then
+            -- The question must not get lost behind a long name.
+            role_width = measure(set.role, "?")
+            name_width = fit(set.name, row.name, LABEL_WIDTH - x - 14 - role_width)
+          end
           if x + name_width + 8 + role_width <= LABEL_WIDTH - 6 then
             place(set.role, x + name_width + 8, top + 8, asking and COLOR.asking or COLOR.dim)
           else
@@ -639,6 +650,22 @@ function M.new(vb, id, opts)
               18,
               block.hand and COLOR.hand or colors.picture
             )
+            -- A dot for each problem of the user that asked for something here.
+            local dot_x = item.x + item.w - 5
+            for _, problem in ipairs(block.problems or {}) do
+              local color = state.problem_color[problem]
+              if color then
+                ctx:begin_path()
+                ctx:arc(dot_x, top + 5.5, 5, 0, math.pi * 2, false)
+                ctx.fill_color = COLOR.ring
+                ctx:fill()
+                ctx:begin_path()
+                ctx:arc(dot_x, top + 5.5, 3.6, 0, math.pi * 2, false)
+                ctx.fill_color = { color[1], color[2], color[3], 255 }
+                ctx:fill()
+                dot_x = dot_x - 10
+              end
+            end
           end
         end
       end

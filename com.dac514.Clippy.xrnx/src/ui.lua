@@ -39,12 +39,27 @@ local SIDE_WIDTH = WIDTH - curve_view.WIDTH - GAP
 local MAIN_WEIGHT = 1.5
 local BUTTON_GAP = 4
 local RESET_WIDTH = 18
+local DOT_WIDTH = 11
+local PROBLEM_ROOM = 226 -- for the names of the picked problems
 local ROLE_WIDTH = 170
 local COMPARE_WIDTH = 146
 local CHAR_WIDTH = 6.4 -- of the normal font, on average and rounded up
 
 local COLOR_DEFAULT = { 0, 0, 0 }
 local COLOR_MAIN = { 214, 128, 48 }
+
+-- The colours of the problems that the user picked. They are light, so that they
+-- show on the orange blocks, and none of them is the yellow of a question mark.
+local PROBLEM_COLORS = {
+  { 138, 232, 178 },
+  { 255, 158, 206 },
+  { 146, 208, 255 },
+  { 200, 176, 255 },
+  { 244, 244, 238 },
+}
+local DOT = "●"
+M.PROBLEM_CHIPS = 4
+M.DOTS = 2 -- the most dots that a line in the list of changes shows
 
 local BOLDNESS = { "gentle", "normal", "bold" }
 local BOLDNESS_LABELS = { "Gentle", "Normal", "Bold" }
@@ -212,6 +227,34 @@ function M.build(app)
       end),
     })
   end
+  -- The problems that the user picked: a dot in the colour that also marks the
+  -- blocks, and the name. A click on the name goes to the next track.
+  local problem_ids = {} ---@type string[]
+  local problem_row = vb:row { spacing = 8 }
+  for slot = 1, M.PROBLEM_CHIPS do
+    problem_row:add_view(vb:row {
+      id = "problem_" .. slot .. "_chip",
+      spacing = -2,
+      visible = false,
+      vb:text {
+        id = "problem_" .. slot .. "_dot",
+        text = DOT,
+        style = "custom",
+        color = PROBLEM_COLORS[1],
+      },
+      vb:link {
+        id = "problem_" .. slot,
+        text = "",
+        notifier = act(function()
+          local track = problem_ids[slot] and session.next_track(problem_ids[slot])
+          if track then
+            select_in_renoise(track)
+          end
+        end),
+      },
+    })
+  end
+  problem_row:add_view(vb:text { id = "problem_more", text = "", style = "disabled" })
   local header = vb:row {
     spacing = GAP,
     face.view,
@@ -245,7 +288,7 @@ function M.build(app)
             end
           end),
         },
-        vb:text { id = "said", text = "", style = "disabled" },
+        problem_row,
       },
     },
   }
@@ -268,6 +311,22 @@ function M.build(app)
             session.switch(S.selected, move_ids[row], value)
           end
         end),
+      },
+      vb:row {
+        id = "move_" .. row .. "_dots",
+        visible = false,
+        vb:text {
+          id = "move_" .. row .. "_dot_1",
+          text = DOT,
+          style = "custom",
+          color = COLOR_DEFAULT,
+        },
+        vb:text {
+          id = "move_" .. row .. "_dot_2",
+          text = DOT,
+          style = "custom",
+          color = COLOR_DEFAULT,
+        },
       },
       vb:text {
         id = "move_" .. row .. "_text",
@@ -543,29 +602,59 @@ function M.build(app)
     end
 
     -- What the user said is wrong with the mix.
-    local said, items = {}, { "Pick a problem..." }
+    local items = { "Pick a problem..." }
     for _, problem in ipairs(MIX_PROBLEMS) do
       local on = session.has_complaint(problem.id)
-      if on then
-        said[#said + 1] = problem.label:lower()
-      end
       items[#items + 1] = (on and TICK or "") .. problem.label
     end
     views.problem.items = items
     views.problem.value = 1
     views.problem.active = listened and not busy
-    views.said.text = (#said > 0) and fit("You said: " .. table.concat(said, ", ") .. ".", 64) or ""
+    local problem_color = {} ---@type table<string, integer[]>
+    problem_ids = {}
+    local picked = session.problems(rows)
+    local room, hidden = PROBLEM_ROOM, {}
+    for slot = 1, math.max(M.PROBLEM_CHIPS, #picked) do
+      local problem = picked[slot]
+      local link = views["problem_" .. slot]
+      if problem then
+        problem_color[problem.id] = PROBLEM_COLORS[problem.color]
+      end
+      if problem and link and #hidden == 0 then
+        link.width = 4 -- it only grows
+        link.text = problem.label
+        room = room - link.width - 20
+      end
+      if problem and (not link or #hidden > 0 or room < 0) then
+        hidden[#hidden + 1] = problem.label
+        problem = nil
+      end
+      if link then
+        views["problem_" .. slot .. "_chip"].visible = problem ~= nil
+        if problem then
+          problem_ids[slot] = problem.id
+          views["problem_" .. slot .. "_dot"].color = PROBLEM_COLORS[problem.color]
+          link.tooltip = (#problem.tracks > 0)
+              and ("I changed something for this on: %s.\nClick to go to the next one."):format(
+                table.concat(problem.tracks, ", ")
+              )
+            or "I found no track where this applies."
+        end
+      end
+    end
+    views.problem_more.text = ""
+    views.problem_more.width = 4
+    views.problem_more.text = (#hidden > 0) and ("+%d"):format(#hidden) or ""
+    views.problem_more.tooltip = table.concat(hidden, ", ")
 
     -- The plan.
     views.plan_hint.text = flow.hint(state)
-    local guessed = {} ---@type table<integer, string>
-    for _, track in ipairs(info.tracks) do
-      guessed[track.index] = session.guessed(track.index)
-    end
+    local unsure = session.unsure()
     board.set(rows, {
       selected = S.selected,
       busy_track = S.progress and S.progress.track or nil,
-      guessed = guessed,
+      unsure = unsure,
+      problem_color = problem_color,
       role_label = planner.role_label,
     })
 
@@ -597,8 +686,10 @@ function M.build(app)
       local why = guess and guess.why or ""
       if S.chosen[track.index] then
         why = "You set this. Pick the first entry of the list to let me decide again."
-      elseif session.guessed(track.index) then
-        why = ('My guess is "%s". %s'):format(planner.role_label(session.guessed(track.index)), why)
+      elseif unsure[track.index] then
+        why = ('My guess is "%s". %s'):format(planner.role_label(unsure[track.index]), why)
+      elseif unsure[track.index] == false then
+        why = "I cannot tell, so it gets my general rules. Set it here."
       end
       -- With and without Clippy, for this track only.
       local mine, off = 0, 0
@@ -662,6 +753,17 @@ function M.build(app)
         shown_track, move_scroll = track.index, 0
       end
       move_scroll = math.max(0, math.min(move_scroll, math.max(0, #listed - M.MOVE_ROWS)))
+      -- When one line has a dot, all lines leave room for it, so that the texts
+      -- start at the same place.
+      local dots_of, most_dots = {}, 0 ---@type table<Move, integer[][]>, integer
+      for _, move in ipairs(listed) do
+        local colors = {}
+        for _, problem in ipairs(move.problems or {}) do
+          colors[#colors + 1] = problem_color[problem]
+        end
+        dots_of[move] = colors
+        most_dots = math.max(most_dots, math.min(#colors, M.DOTS))
+      end
       for row = 1, M.MOVE_ROWS do
         local move = listed[move_scroll + row]
         local box, text = views["move_" .. row .. "_on"], views["move_" .. row .. "_text"]
@@ -670,15 +772,27 @@ function M.build(app)
         box.visible = move ~= nil
         reset.visible = touched
         reset.active = not busy
+        local colors = move and dots_of[move] or {}
+        for i = 1, M.DOTS do
+          local dot = views["move_" .. row .. "_dot_" .. i]
+          dot.visible = i <= most_dots
+          dot.text = colors[i] and DOT or ""
+          dot.color = colors[i] or COLOR_DEFAULT
+        end
+        views["move_" .. row .. "_dots"].visible = move ~= nil and most_dots > 0
         -- A text view only grows, so it is emptied before it gets its width.
         text.text = ""
-        text.width = SIDE_WIDTH - row_height - 22 - (touched and RESET_WIDTH + 4 or 0)
+        text.width = SIDE_WIDTH
+          - row_height
+          - 22
+          - (touched and RESET_WIDTH + 4 or 0)
+          - (most_dots > 0 and most_dots * DOT_WIDTH + 4 or 0)
         if move then
           move_ids[row] = move.id
           box.value = move.on
           box.active = not move.disabled and not busy
           local what = ("%s: %s"):format(move.label, plan_lib.brief(move))
-          text.text = fit(what, touched and 40 or 44)
+          text.text = fit(what, 44 - (touched and 4 or 0) - 2 * most_dots)
           text.style = move.on and "normal" or "disabled"
           text.tooltip =
             table.concat({ plan_lib.describe(move), move.reason, move.rule, move.note }, "\n")

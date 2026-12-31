@@ -156,6 +156,23 @@ do
   t.eq(guesses[8].role, "reverb", "guess: a send with a reverb")
   t.eq(guesses[9].role, "send", "guess: a plain send")
 
+  -- What Clippy asks about: only tracks that it heard and that nobody settled.
+  local unsure = roles.unsure(info, guesses, {}, { [5] = low, [6] = low })
+  t.eq(#unsure, 2, "unsure: the guess and the unknown track")
+  t.eq(unsure[1].guess, "bass", "unsure: the first has a guess")
+  t.eq(unsure[2].guess, nil, "unsure: the second has none")
+  t.eq(
+    #roles.unsure(info, guesses, { [6] = "other" }, { [5] = low, [6] = low }),
+    1,
+    "unsure: settled"
+  )
+  t.eq(
+    #roles.unsure(info, guesses, {}, { [5] = low, [6] = measure.silence() }),
+    1,
+    "unsure: silent"
+  )
+  t.eq(#roles.unsure(info, guesses, {}, nil), 0, "unsure: nothing before Listen")
+
   -- A group of tracks without names: the spectrum only gives weak guesses,
   -- and weak guesses must not turn the group into a drum group.
   local unnamed = {

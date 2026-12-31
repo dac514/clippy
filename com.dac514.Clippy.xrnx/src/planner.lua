@@ -42,6 +42,7 @@ local LOW_BOOST_BELOW_HZ = 150
 ---@field problem string Problem id from `rulebook.problems`.
 ---@field roles string[]? Only tracks with one of these roles. nil means every track.
 ---@field track integer? Only this track (for problems with scope "track").
+---@field color integer? The number of its colour in the dialog.
 
 ---@class PlannerOptions
 ---@field roles table<integer, string> Role of each track, by track index.
@@ -247,6 +248,19 @@ local function find_move(moves, id)
   return nil
 end
 
+---Remember that a problem which the user picked is behind a move.
+---@param move Move
+---@param id string Problem id.
+local function blame(move, id)
+  move.problems = move.problems or {}
+  for _, known in ipairs(move.problems) do
+    if known == id then
+      return
+    end
+  end
+  move.problems[#move.problems + 1] = id
+end
+
 ---Switch a rule on because the user complained. Adds the move when the
 ---measurement did not already produce it.
 ---@param track TrackPlan
@@ -263,8 +277,7 @@ local function force_rule(track, rule, section, m, problem)
     track.moves[#track.moves + 1] = move
   end
   move.kind = "complaint"
-  move.problems = move.problems or {}
-  move.problems[#move.problems + 1] = problem.id
+  blame(move, problem.id)
   move.note = move.note
       and move.note:find "^You said"
       and ('%s You said "%s".'):format(move.note, problem.label)
@@ -502,10 +515,14 @@ function M.build(info, opts)
   -- 3. Complaints.
   local low_boost_tracks = LOW_BOOST_TRACKS
   local no_hiss_boosts = false
+  local special = {} ---@type table<string, string> The problem behind each rule about the whole plan.
   for _, complaint in ipairs(complaints) do
     local problem = rulebook.problem(complaint.problem)
     if problem then
       local touched = false
+      if problem.special then
+        special[problem.special] = problem.id
+      end
       if problem.special == "fewer_low_boosts" then
         low_boost_tracks, touched = 1, true
       elseif problem.special == "no_hiss_boosts" then
@@ -640,6 +657,9 @@ function M.build(info, opts)
           and move.freq >= 8000
           and move.freq <= 12000
         if hiss then
+          if move.on then
+            blame(move, special.no_hiss_boosts)
+          end
           move.on = false
           move.disabled = "Boosts in 8 to 12 kHz add hiss."
         end
@@ -676,6 +696,9 @@ function M.build(info, opts)
         and move.freq < LOW_BOOST_BELOW_HZ
       if low_boost and track_plan.role ~= "master" then
         if boosted >= low_boost_tracks and not move.hand then
+          if special.fewer_low_boosts then
+            blame(move, special.fewer_low_boosts)
+          end
           move.on = false
           move.disabled =
             "Enough tracks boost the bass already. Low boosts on many tracks can cancel each other."

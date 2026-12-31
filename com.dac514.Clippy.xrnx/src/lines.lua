@@ -46,8 +46,7 @@ end
 ---@field findings { track: string, label: string, text: string }[]
 ---@field moves integer Active moves.
 ---@field tracks integer Tracks with active moves.
----@field asking { name: string, role: string, more: integer? }? The first track whose role is a weak guess, and how many more there are.
----@field unknown integer? Tracks whose role could not be guessed at all.
+---@field unsure { name: string, role: string? }[]? The tracks whose role is not settled, with the label of the guess when there is one.
 ---@field heard string? Which part of the song was listened to, when it was not all of it.
 ---@field notes string[]
 ---@field pending boolean? True when Apply would change the song.
@@ -112,29 +111,29 @@ function M.plan(s)
     parts[#parts + 1] = "I listened to every track and found no faults. "
       .. "If something still sounds wrong, tell me what you hear."
   end
-  -- Tracks that the rules cannot place get the general rules. A guess is
-  -- only shown, with a question mark, until the user confirms it.
-  local guesses = s.asking and (1 + (s.asking.more or 0)) or 0
-  local unsure = guesses + (s.unknown or 0)
-  if s.asking and mood ~= "clipped" then
-    mood = "asking"
+  -- Tracks that the rules cannot place get the general rules. Each of them has
+  -- a yellow question mark in the plan until the user settles what it is.
+  local unsure = s.unsure or {}
+  for _, track in ipairs(unsure) do
+    if track.role and mood ~= "clipped" then
+      mood = "asking" -- there is a guess to say yes or no to
+    end
   end
-  if unsure == 1 and s.asking then
+  if #unsure == 1 and unsure[1].role then
     parts[#parts + 1] = ('I am not sure what %s is. My guess is "%s". Click it in the plan to set what it is.'):format(
-      s.asking.name,
-      s.asking.role
+      unsure[1].name,
+      unsure[1].role
     )
-  elseif unsure == 1 then
-    parts[#parts + 1] = "I could not tell what one track is, so it gets my general rules. "
-      .. "Click a track in the plan to set what it is."
-  elseif unsure > 1 then
+  elseif #unsure == 1 then
+    parts[#parts + 1] = (
+      "I could not tell what %s is, so it gets my general rules. "
+      .. "Click it in the plan to set what it is."
+    ):format(unsure[1].name)
+  elseif #unsure > 1 then
     parts[#parts + 1] = (
       "I am not sure what %d tracks are, so they get my general rules. "
-      .. "Click a track in the plan to set what it is."
-    ):format(unsure)
-    if guesses > 0 then
-      parts[#parts + 1] = "A question mark shows my guess."
-    end
+      .. "They have a yellow question mark in the plan. Click one to set what it is."
+    ):format(#unsure)
   end
   for _, note in ipairs(s.notes) do
     parts[#parts + 1] = note
@@ -146,21 +145,46 @@ function M.plan(s)
   return mood, table.concat(parts, " ")
 end
 
+---Names as a part of a sentence: "Kick, Snare and 2 more".
+---@param names string[]
+---@return string
+local function list(names)
+  if #names > 4 then
+    return ("%s and %d more"):format(table.concat(names, ", ", 1, 3), #names - 3)
+  elseif #names > 1 then
+    return table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]
+  end
+  return names[1] or ""
+end
+
+---What a problem that the user picked changed in the plan.
+---@class ComplaintResult
+---@field added integer Changes that are new in the plan.
+---@field removed integer Changes that the problem took out.
+---@field tracks string[] The names of the tracks that it is about.
+
 ---@param label string
 ---@param advice string
----@param switched integer
+---@param result ComplaintResult
 ---@return Mood, string
-function M.complaint(label, advice, switched)
-  if switched == 0 then
-    return "sorry",
-      ('You said "%s". My advice: %s I found no track where that applies.'):format(label, advice)
+function M.complaint(label, advice, result)
+  local said = ('You said "%s". My advice: %s '):format(label, advice)
+  if result.added > 0 then
+    return "idle",
+      said .. ("I added %s on %s."):format(
+        count(result.added, "change", "changes"),
+        list(result.tracks)
+      )
+  elseif result.removed > 0 then
+    return "idle",
+      said .. ("I took out %s on %s."):format(
+        count(result.removed, "change", "changes"),
+        list(result.tracks)
+      )
+  elseif #result.tracks > 0 then
+    return "idle", said .. ("The plan does that already on %s."):format(list(result.tracks))
   end
-  return "idle",
-    ('You said "%s". My advice: %s I added %s to the plan.'):format(
-      label,
-      advice,
-      count(switched, "change", "changes")
-    )
+  return "sorry", said .. "I found no track where that applies."
 end
 
 ---What Clippy says when it sees what the user did to one of its devices.

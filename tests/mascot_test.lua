@@ -103,7 +103,7 @@ do
     findings = {},
     moves = 0,
     tracks = 0,
-    asking = { name = "Track 08", role = "Bass", more = 0 },
+    unsure = { { name = "Track 08", role = "Bass" } },
     notes = { "A note." },
   }
   t.eq(mood, "asking", "plan: a weak role guess makes it ask")
@@ -119,17 +119,16 @@ do
     findings = {},
     moves = 0,
     tracks = 0,
-    asking = { name = "Track 08", role = "Bass", more = 2 },
-    unknown = 11,
+    unsure = { { name = "Track 07" }, { name = "Track 08", role = "Bass" }, { name = "Track 09" } },
     notes = {},
   }
   t.eq(mood, "asking", "plan: guesses make it ask")
   t.check(
-    text:find "not sure what 14 tracks are" ~= nil,
+    text:find "not sure what 3 tracks are" ~= nil,
     "plan: guesses and unknown tracks are counted"
   )
   t.check(text:find "general rules" ~= nil, "plan: they get the general rules")
-  t.check(text:find "question mark shows my guess" ~= nil, "plan: and the guesses are pointed out")
+  t.check(text:find "yellow question mark" ~= nil, "plan: and the plan marks each of them")
   t.check(text:find "Track 08" == nil, "plan: no single track is named")
 
   mood, text = lines.plan {
@@ -138,12 +137,11 @@ do
     findings = {},
     moves = 0,
     tracks = 0,
-    unknown = 1,
+    unsure = { { name = "Track 07" } },
     notes = {},
   }
   t.eq(mood, "happy", "plan: an unknown track is not a question")
-  t.check(text:find "what one track is" ~= nil, "plan: one unknown track is singular")
-  t.check(text:find "question mark" == nil, "plan: without a guess there is no question mark")
+  t.check(text:find "could not tell what Track 07 is" ~= nil, "plan: one unknown track is named")
 
   -- Which part of the song was listened to.
   t.eq(lines.heard("song", 1, 62, 62), nil, "heard: the whole song needs no sentence")
@@ -169,10 +167,25 @@ do
   }
   t.check(text:find "^I listened to the busiest part" ~= nil, "plan: it starts with what was heard")
 
-  mood, text = lines.complaint("Muddy", "Cut around 300 Hz.", 0)
+  local function complaint(added, removed, tracks)
+    return lines.complaint(
+      "Muddy",
+      "Cut around 300 Hz.",
+      { added = added, removed = removed, tracks = tracks }
+    )
+  end
+  mood, text = complaint(0, 0, {})
   t.eq(mood, "sorry", "complaint: nothing to add")
-  mood, text = lines.complaint("Muddy", "Cut around 300 Hz.", 1)
-  t.check(text:find "I added 1 change to the plan" ~= nil, "complaint: one change is singular")
+  mood, text = complaint(1, 0, { "Kick" })
+  t.check(text:find "I added 1 change on Kick%." ~= nil, "complaint: one change is singular")
+  mood, text = complaint(3, 0, { "Kick", "Bass", "Gtr" })
+  t.check(text:find "3 changes on Kick, Bass and Gtr%." ~= nil, "complaint: the tracks are named")
+  mood, text = complaint(6, 0, { "A", "B", "C", "D", "E", "F" })
+  t.check(text:find "on A, B, C and 3 more%." ~= nil, "complaint: but not all of many")
+  mood, text = complaint(0, 2, { "Kick", "Bass" })
+  t.check(text:find "I took out 2 changes on Kick and Bass" ~= nil, "complaint: a boost went out")
+  mood, text = complaint(0, 0, { "Kick" })
+  t.check(text:find "does that already on Kick" ~= nil, "complaint: the plan had it")
   t.check(text:lower():find "gist" == nil, "complaint: names no outside source")
 
   mood, text = lines.checked {
