@@ -23,6 +23,7 @@ M.VERSION = 1
 ---@field switches table<integer, table<string, boolean>>
 ---@field chosen table<integer, string>
 ---@field complaints Complaint[]
+---@field level Level? What Check found out about the level (src/rules/master.lua).
 
 ---@return Notes
 function M.empty()
@@ -98,6 +99,12 @@ function M.write(notes)
     end),
     chosen = text_keys(notes.chosen),
     complaints = #notes.complaints > 0 and notes.complaints or nil,
+    level = notes.level and {
+      correction = notes.level.correction,
+      overshoot = notes.level.overshoot,
+      target = notes.level.target,
+      heard = text_keys(notes.level.heard),
+    },
   }
   if next(out) == nil then
     return nil
@@ -271,6 +278,24 @@ local function read_edit(value)
   return nil
 end
 
+---@param value any
+---@param highest integer
+---@return Level?
+local function read_level(value, highest)
+  value = as_table(value)
+  local correction, overshoot = as_number(value.correction), as_number(value.overshoot)
+  local target = as_number(value.target)
+  if not correction or not overshoot or not target then
+    return nil
+  end
+  return {
+    correction = correction,
+    overshoot = overshoot,
+    target = target,
+    heard = by_number(value.heard, highest, as_number),
+  }
+end
+
 ---@param text string?
 ---@return Notes? notes nil when there are none, or none that can be read.
 function M.read(text)
@@ -305,6 +330,7 @@ function M.read(text)
     end)
   end)
   notes.chosen = by_number(data.chosen, highest, as_text)
+  notes.level = read_level(data.level, highest)
   for _, complaint in ipairs(as_table(data.complaints)) do
     complaint = as_table(complaint)
     local problem, track = as_text(complaint.problem), as_number(complaint.track)
@@ -374,6 +400,22 @@ function M.move(notes, map)
         track = complaint.track and map[complaint.track] or nil,
       }
     end
+  end
+  if notes.level then
+    -- A track that is lost is left out here too. When it made a sound, the next
+    -- Listen hears another mix, and `master.keep` then drops the level.
+    local heard = {}
+    for index, lufs in pairs(notes.level.heard) do
+      if map[index] then
+        heard[map[index]] = lufs
+      end
+    end
+    out.level = {
+      correction = notes.level.correction,
+      overshoot = notes.level.overshoot,
+      target = notes.level.target,
+      heard = heard,
+    }
   end
   return out
 end

@@ -117,6 +117,7 @@ docs/renoise/                 vendored xrnx guide pages (start/, guide/)
 <Id>.xrnx/src/window.lua      pure: the busiest stretch of a song, which Listen renders
 tests/helper.lua              test helpers for tests/*_test.lua
 tests/rules_test.lua          reads every rule and says in plain words what is missing or wrong
+tests/session_test.lua        Listen, Apply, Check and Listen again, with stand-ins for the modules that use Renoise
 <Id>.xrnx/dev/                dev bridge (bridge.lua, commands.lua, serialize.lua, home_port.lua); never shipped
 <Id>.xrnx/dev/testsong.lua    builds a test song with known faults: `just eval 'return require("dev.testsong").build()'`
 ```
@@ -152,7 +153,17 @@ modules. These rules hold the design together:
   field needs a check there and a case in `tests/notes_test.lua`.
 - **Check does not end on a complaint.** It corrects the loudness and the peaks on the master
   itself (`master.miss`). When it cannot, `lines.checked` says why and what the user can do.
-  The red face is only for a master that clips.
+  The red face is only for a master that clips. Only the first pass of a Check renders the
+  tracks. A correction changes only the master, and Clippy's devices there are off while a
+  track is rendered, so the later passes render only the whole mix (`check_pass`).
+- **What Check found stays.** Listen always hears the mix without Clippy's devices, so it
+  cannot see what Check had to correct. `S.level` holds the correction and the loudness of
+  each track that it was found for. `master.keep` keeps it after a new Listen when the mix is
+  the same, and drops it when the mix changed. It is saved in the notes. Two renders of one
+  song can differ a little, so never compare measurements for being exactly equal.
+- **Old faults are not news.** When Clippy's devices are in the song, `lines.plan` says that
+  it measured without them, how many changes the song holds already, and on which tracks
+  something is left to apply.
 - **Take it back** restores the tool's own record of its devices, each at the place in the
   chain that it had. It must not depend on Renoise's undo history.
 - **The tool stands alone.** Nothing that the user sees names an outside source for the

@@ -120,6 +120,7 @@ local function notes()
     switches = { [1] = { fuller = true, clang = false } },
     chosen = { [2] = "kick" },
     complaints = { { problem = "thin" }, { problem = "buried", track = 2 } },
+    level = { correction = 2.5, overshoot = 0.4, target = -14, heard = { [1] = -30, [3] = -12.6 } },
   }
 end
 
@@ -177,6 +178,20 @@ do -- Fields that do not fit are left out, and the others stay.
   t.eq(bad.switches[1].fuller, nil, "bad: a switch that is not on or off")
   t.eq(bad.chosen[2], nil, "bad: a role that is not a text")
   t.eq(#bad.complaints, 1, "bad: only the problem that fits is left")
+  bad = with(function(data)
+    data.level.heard = { ["1"] = "loud", ["3"] = -12, ["99"] = -5 }
+  end)
+  t.eq(flat(assert(bad.level).heard), flat { [3] = -12 }, "bad: loudness that is not a number")
+  for _, field in ipairs { "correction", "overshoot", "target" } do
+    bad = with(function(data)
+      data.level[field] = "2"
+    end)
+    t.eq(bad.level, nil, "bad: a level without its " .. field)
+  end
+  bad = with(function(data)
+    data.level = 7
+  end)
+  t.eq(bad.level, nil, "bad: a level that is only a number")
 end
 
 do -- Tracks that moved.
@@ -195,6 +210,11 @@ do -- Tracks that moved.
   t.eq(moved.chosen[3], "kick", "move: the role follows")
   t.eq(moved.complaints[1].track, nil, "move: a problem of the whole mix stays")
   t.eq(moved.complaints[2].track, 3, "move: a problem of one track follows")
+  t.eq(
+    flat(assert(moved.level).heard),
+    flat { [2] = -30, [4] = -12.6 },
+    "move: the loudness that the level was found for follows"
+  )
   t.eq(#notes_lib.move(notes(), {}).complaints, 1, "move: what belongs to a lost track goes")
 
   now[2].name, now[1].name = "Track", "Track"

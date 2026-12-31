@@ -305,10 +305,17 @@ do
   t.eq(rows[1].pending, 0, "rows: and nothing to apply")
   t.check(not board.pending(rows), "rows: on no track")
 
+  t.eq(next(board.in_song(board.rows(info, plan))), nil, "in song: nothing before Apply")
   for i, track_plan in ipairs(plan.tracks) do
     info.tracks[i].devices = fake.chain(track_plan)
   end
   t.check(not board.pending(board.rows(info, plan)), "rows: after an Apply nothing is pending")
+  local held = board.in_song(board.rows(info, plan))
+  t.check(
+    held["1 " .. cut.id] and held["1 " .. highpass.id] and held["5 " .. limiter.id],
+    "in song: every change after an Apply"
+  )
+  t.eq(held["2 " .. cut.id], nil, "in song: only on the track that has it")
   table.remove(info.tracks[1].devices, 1)
   t.check(board.pending(board.rows(info, plan)), "rows: a device that is gone is pending")
 end

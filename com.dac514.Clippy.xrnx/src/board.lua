@@ -316,6 +316,21 @@ function M.touched(rows, plan, problem)
   return out
 end
 
+---The moves that the song holds already, as the plan asks for them.
+---@param rows BoardRow[]
+---@return table<string, boolean> By track index and move id: "3 mud".
+function M.in_song(rows)
+  local out = {}
+  for _, row in ipairs(rows) do
+    for _, block in ipairs(row.blocks) do
+      for _, move in ipairs(block.kind == "keep" and block.moves or {}) do
+        out[row.track .. " " .. move.id] = true
+      end
+    end
+  end
+  return out
+end
+
 ---True when Apply would change the song.
 ---@param rows BoardRow[]
 ---@return boolean

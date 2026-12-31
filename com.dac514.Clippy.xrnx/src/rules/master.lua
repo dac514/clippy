@@ -28,6 +28,9 @@ M.LOUDNESS_SLACK_DB = 0.5
 M.PEAK_SLACK_DB = 0.3
 M.MAX_BOOST_DB = 12
 M.MAX_TRIM_DB = -12
+-- Two renders of one mix can differ a little, for example when an effect moves
+-- at random. Up to this much it is the same mix: this tool's own reading.
+M.SAME_MIX_DB = 0.3
 M.DC_LIMIT = 0.005
 
 ---@param id string?
@@ -88,6 +91,96 @@ function M.miss(m, target_lufs, may)
     (may.limiter and over > M.PEAK_SLACK_DB) and over or 0
 end
 
+---What Check found out about the level. The plan starts from the mix without
+---Clippy's devices, and its other changes make the mix quieter or louder. Only
+---Check can measure by how much.
+---@class Level
+---@field correction number dB that Check added to the level to reach the loudness.
+---@field overshoot number dB that Check found the peaks over the ceiling.
+---@field target number The loudness that it was found for, in LUFS.
+---@field heard table<integer, number> The mix that it was found for: the loudness of
+---the master and of each track, without Clippy's devices. Silent tracks are left out.
+
+---@param measurements table<integer, Measurement>
+---@return table<integer, number>
+local function loudness_of(measurements)
+  local out = {}
+  for index, m in pairs(measurements) do
+    if not m.silent then
+      out[index] = m.lufs
+    end
+  end
+  return out
+end
+
+---A correction that keeps the level within what the trim and the limiter can
+---do. More than that would only be in the way of the next correction.
+---@param correction number
+---@param missing number dB from the mix to the target, before any correction.
+---@return number
+local function within_limits(correction, missing)
+  return math.max(M.MAX_TRIM_DB, math.min(M.MAX_BOOST_DB, missing + correction)) - missing
+end
+
+---Add what a pass of Check found to what the passes before it found.
+---@param level Level? What was known before.
+---@param louder number From `miss`.
+---@param over number From `miss`.
+---@param target_lufs number
+---@param measurements table<integer, Measurement> Without Clippy's devices.
+---@param index integer The master track.
+---@return Level
+function M.correct(level, louder, over, target_lufs, measurements, index)
+  local missing = target_lufs - measurements[index].lufs
+  return {
+    correction = within_limits((level and level.correction or 0) + louder, missing),
+    overshoot = math.min(
+      M.CEILING_DB - M.LOWEST_CEILING_DB,
+      (level and level.overshoot or 0) + over
+    ),
+    target = target_lufs,
+    heard = loudness_of(measurements),
+  }
+end
+
+---What a new Listen leaves of the level that Check found. It stays when the mix
+---and the target are the same as before. For another mix it means nothing.
+---@param level Level?
+---@param target_lufs number
+---@param measurements table<integer, Measurement> Without Clippy's devices.
+---@param index integer The master track.
+---@return Level?
+function M.keep(level, target_lufs, measurements, index)
+  if not level or math.abs(level.target - target_lufs) > 0.01 then
+    return nil
+  end
+  local before, now = level.heard, loudness_of(measurements)
+  if not before[index] or not now[index] then
+    return nil
+  end
+  for track, lufs in pairs(now) do
+    if not before[track] or math.abs(lufs - before[track]) > M.SAME_MIX_DB then
+      return nil
+    end
+  end
+  for track in pairs(before) do
+    if not now[track] then
+      return nil
+    end
+  end
+  return {
+    -- The setting that Check arrived at stays. A small difference between two
+    -- renders must not turn into a change of the plan.
+    correction = within_limits(
+      level.correction + now[index] - before[index],
+      target_lufs - now[index]
+    ),
+    overshoot = math.max(0, math.min(M.CEILING_DB - M.LOWEST_CEILING_DB, level.overshoot)),
+    target = target_lufs,
+    heard = now,
+  }
+end
+
 ---The master moves that come from a measurement of the whole mix.
 ---@param m Measurement? nil before Listen
 ---@param opts MasterOptions
@@ -129,7 +222,8 @@ function M.moves(m, opts)
     return moves
   end
 
-  local wanted = opts.target_lufs - m.lufs + (opts.correction or 0)
+  local correction = opts.correction or 0
+  local wanted = opts.target_lufs - m.lufs + correction
   local source = opts.reference and "The reference measures" or "The target is"
   local evidence = ("The mix measures %.1f LUFS. %s %.1f LUFS."):format(
     m.lufs,
@@ -139,6 +233,13 @@ function M.moves(m, opts)
   local limiter_evidence = evidence
   if m.clipped > 0 then
     limiter_evidence = ("The master clips: %d samples are at full scale."):format(m.clipped)
+  end
+  if math.abs(correction) >= 0.05 then
+    local found = (" With my devices, Check found the mix %.1f dB too %s, and I corrected that."):format(
+      math.abs(correction),
+      correction > 0 and "quiet" or "loud"
+    )
+    evidence, limiter_evidence = evidence .. found, limiter_evidence .. found
   end
   local stop, why = limiter_stop(ceiling, opts)
   if why then
