@@ -141,7 +141,8 @@ do -- The header.
   t.eq(steps[1].state, "done", "steps: Listen is done")
   t.eq(steps[2].state, "now", "steps: Review and apply is now")
   t.eq(steps[3].state, "later", "steps: Check comes later")
-  t.eq(steps[2].text, "2  Review and apply", "steps: the text has the number")
+  t.eq(steps[2].number, 2, "steps: a step has its number")
+  t.eq(steps[2].name, "Review and apply", "steps: and its name")
   steps = flow.steps "checked"
   t.eq(steps[3].state, "done", "steps: at the end all are done")
   steps = flow.steps "start"

@@ -177,7 +177,7 @@ function M.build(app)
   })
 
   -- The steps.
-  local steps = vb:row { spacing = 10 }
+  local steps = vb:row { spacing = 8 }
   for i = 1, #flow.STEPS do
     if i > 1 then
       steps:add_view(vb:text { text = ">", style = "disabled" })
@@ -470,7 +470,11 @@ function M.build(app)
 
     for i, step in ipairs(flow.steps(stage)) do
       local view = views["step_" .. i]
-      view.text = step.text .. ((step.state == "done") and "  (done)" or "")
+      -- A text view only grows, so it is made narrow before it gets its text.
+      -- Otherwise the gaps between the steps would differ.
+      view.width = 4
+      view.text = (step.state == "done") and (TICK .. step.name)
+        or ("%d %s"):format(step.number, step.name)
       view.style = (step.state == "now") and "strong"
         or (step.state == "done" and "normal" or "disabled")
     end

@@ -60,7 +60,7 @@ end
 
 ---The header line: one entry for each step.
 ---@param stage Stage
----@return { text: string, state: "done"|"now"|"later" }[]
+---@return { number: integer, name: string, state: "done"|"now"|"later" }[]
 function M.steps(stage)
   local current, done = M.step(stage)
   local out = {}
@@ -71,7 +71,7 @@ function M.steps(stage)
     elseif i == current then
       state = "now"
     end
-    out[i] = { text = ("%d  %s"):format(i, name), state = state }
+    out[i] = { number = i, name = name, state = state }
   end
   return out
 end
