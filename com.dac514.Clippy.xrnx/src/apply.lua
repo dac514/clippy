@@ -29,6 +29,7 @@ local M = {}
 ---@class ApplyRecord
 ---@field tracks table<integer, DeviceRecord[]> Clippy's devices per track index, before the Apply.
 ---@field track_count integer
+---@field keep table? What the session wants back together with the devices.
 
 ---@type ApplyRecord[]
 M.history = {}
@@ -133,17 +134,39 @@ local function set_parameter(device, spec)
   return true
 end
 
+---The record of a device that now holds what the plan asks for.
 ---@param device renoise.AudioDevice
 ---@param spec DeviceSpec
 ---@return WrittenDevice
 local function describe(device, spec)
   ---@type WrittenDevice
-  local written = { key = spec.key, asked = {}, values = {} }
+  local written = {
+    key = spec.key,
+    asked = {},
+    values = {},
+    seen = {},
+    moves = {},
+    labels = {},
+    edited = {},
+    bands = {},
+  }
   for _, param in ipairs(spec.params) do
     written.asked[param.index] = param.value
   end
   for index, parameter in ipairs(device.parameters) do
     written.values[index] = parameter.value
+    written.seen[index] = parameter.value
+  end
+  for i, move in ipairs(spec.moves) do
+    written.moves[i] = move.id
+    written.labels[move.id] = move.label
+    written.edited[move.id] = move.hand
+  end
+  for band, moves in pairs(spec.bands or {}) do
+    written.bands[band] = {}
+    for i, move in ipairs(moves) do
+      written.bands[band][i] = move.id
+    end
   end
   return written
 end
@@ -160,13 +183,14 @@ end
 ---Apply a plan to the song.
 ---@param song renoise.Song
 ---@param plan Plan
----@param written table<integer, table<string, WrittenDevice>>? What the last Apply put into the song.
+---@param written Written? What the last Apply put into the song.
+---@param keep table? Stored with the record of this Apply. `take_back` returns it.
 ---@return ApplyReport
----@return table<integer, table<string, WrittenDevice>> written What the song holds of Clippy now, by track index and device name.
-function M.apply(song, plan, written)
+---@return Written now What the song holds of Clippy now.
+function M.apply(song, plan, written, keep)
   song:describe_undo "Clippy: Apply"
   ---@type ApplyRecord
-  local record = { tracks = {}, track_count = #song.tracks }
+  local record = { tracks = {}, track_count = #song.tracks, keep = keep }
   ---@type ApplyReport
   local report = {
     inserted = 0,
@@ -177,7 +201,7 @@ function M.apply(song, plan, written)
     dropped = 0,
     corrected = 0,
   }
-  local now = {} ---@type table<integer, table<string, WrittenDevice>>
+  local now = {} ---@type Written
 
   for _, track_plan in ipairs(plan.tracks) do
     local track = song.tracks[track_plan.track]
@@ -185,6 +209,10 @@ function M.apply(song, plan, written)
       record.tracks[track_plan.track] = record_track(track)
       local before = (written or {})[track_plan.track] or {}
       local after = {} ---@type table<string, WrittenDevice>
+      for name, known in pairs(before) do
+        -- A device that the user removed can come back with Ctrl+Z.
+        after[name] = known.gone and known or nil
+      end
       now[track_plan.track] = after
       local specs, dropped = devices.build(track_plan)
       report.dropped = report.dropped + #dropped
@@ -274,6 +302,7 @@ end
 ---Undo the last Apply: put Clippy's devices back as they were before it.
 ---@param song renoise.Song
 ---@return boolean done, string? reason
+---@return table? keep What `apply` was given to keep.
 function M.take_back(song)
   local record = table.remove(M.history)
   if not record then
@@ -298,16 +327,17 @@ function M.take_back(song)
       end
     end
   end
-  return true
+  return true, nil, record.keep
 end
 
 ---Remove every device of Clippy from the song.
 ---@param song renoise.Song
+---@param keep table? Stored with the record. `take_back` returns it.
 ---@return integer removed
-function M.remove_all(song)
+function M.remove_all(song, keep)
   song:describe_undo "Clippy: Remove All"
   ---@type ApplyRecord
-  local record = { tracks = {}, track_count = #song.tracks }
+  local record = { tracks = {}, track_count = #song.tracks, keep = keep }
   local removed = 0
   for index, track in ipairs(song.tracks) do
     local owned = M.owned(track)

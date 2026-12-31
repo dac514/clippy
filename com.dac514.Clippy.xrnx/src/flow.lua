@@ -19,6 +19,7 @@ local M = {}
 ---@field checked boolean The result of the last Apply was measured.
 ---@field history integer Applies that can be taken back.
 ---@field bypassed boolean All of Clippy's devices are switched off.
+---@field hand boolean? The user changed some of Clippy's devices in Renoise.
 
 ---@alias FlowActionId "listen"|"stop"|"apply"|"check"|"bypass"|"take_back"|"remove"
 
@@ -71,6 +72,9 @@ function M.hint(s)
     return "Grey blocks are your devices. Orange blocks are what I would add. Click a track to see why."
   elseif stage == "plan" then
     return "Dashed blocks are changes that are not in your song yet. Press Apply the changes."
+  end
+  if s.hand then
+    return "Orange blocks are my devices in your song. A grey picture means that you changed the settings."
   end
   return ("Orange blocks are my devices in your song. Click a track to see what %s."):format(
     stage == "checked" and "changed" or "they do"

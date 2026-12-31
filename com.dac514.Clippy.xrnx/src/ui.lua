@@ -38,6 +38,7 @@ local SIDE_WIDTH = WIDTH - curve_view.WIDTH - GAP
 -- main one is this much wider than the others.
 local MAIN_WEIGHT = 1.5
 local BUTTON_GAP = 4
+local RESET_WIDTH = 44
 
 local COLOR_DEFAULT = { 0, 0, 0 }
 local COLOR_MAIN = { 214, 128, 48 }
@@ -262,6 +263,18 @@ function M.build(app)
         text = "",
         width = SIDE_WIDTH - row_height - 22,
         height = row_height,
+      },
+      vb:button {
+        id = "move_" .. row .. "_reset",
+        text = "Reset",
+        width = RESET_WIDTH,
+        height = row_height,
+        visible = false,
+        notifier = act(function()
+          if move_ids[row] then
+            session.reset_move(S.selected, move_ids[row])
+          end
+        end),
       },
     })
   end
@@ -564,6 +577,7 @@ function M.build(app)
         after = after,
         reference = (track.type == "master") and S.reference or nil,
         moves = active,
+        proposal = listened and plan_lib.proposal(track_plan) or nil,
       }
       local nothing
       if not listened then
@@ -580,7 +594,7 @@ function M.build(app)
       move_ids, add_actions = {}, {}
       local listed, wishes = {}, {}
       for _, move in ipairs(listened and track_plan.moves or {}) do
-        if not move.wish or move.on then
+        if not move.wish or move.on or move.hand or move.removed then
           listed[#listed + 1] = move
         elseif not move.disabled then
           wishes[#wishes + 1] = move
@@ -599,17 +613,35 @@ function M.build(app)
       for row = 1, M.MOVE_ROWS do
         local move = listed[move_scroll + row]
         local box, text = views["move_" .. row .. "_on"], views["move_" .. row .. "_text"]
+        local reset = views["move_" .. row .. "_reset"]
+        local touched = move ~= nil and (move.hand or move.removed) or false
         box.visible = move ~= nil
+        reset.visible = touched
+        reset.active = not busy
+        -- A text view only grows, so it is emptied before it gets its width.
+        text.text = ""
+        text.width = SIDE_WIDTH - row_height - 22 - (touched and RESET_WIDTH + 4 or 0)
         if move then
           move_ids[row] = move.id
           box.value = move.on
           box.active = not move.disabled and not busy
           local what = ("%s: %s"):format(move.label, plan_lib.brief(move))
-          text.text = fit(what, 44)
+          text.text = fit(what, touched and 35 or 44)
           text.style = move.on and "normal" or "disabled"
-          text.tooltip = table.concat({ plan_lib.describe(move), move.reason, move.rule }, "\n")
+          text.tooltip =
+            table.concat({ plan_lib.describe(move), move.reason, move.rule, move.note }, "\n")
+          if move.proposal then
+            reset.tooltip = "Go back to what I proposed: "
+              .. plan_lib.brief(move.proposal)
+              .. ".\nThe song changes when you press Apply."
+          elseif move.kind == "yours" then
+            reset.tooltip = "Take this out. It is not a part of my proposal.\n"
+              .. "The song changes when you press Apply."
+          else
+            reset.tooltip = "Go back to what I proposed.\nThe song changes when you press Apply."
+          end
         else
-          text.text, text.tooltip = "", ""
+          text.tooltip = ""
         end
       end
       local move_bar = views.move_scroll
@@ -645,9 +677,19 @@ function M.build(app)
         reasons[#reasons + 1] = nothing
       end
       for _, move in ipairs(listed) do
-        if move.on then
+        if move.removed then
+          reasons[#reasons + 1] = ("%s: You removed this in Renoise. Tick it to put it back."):format(
+            move.label
+          )
+        elseif move.on then
           local why_move = move.evidence or move.reason
-          if move.evidence and move.note then
+          if move.kind == "yours" then
+            why_move = move.reason
+          elseif move.hand and move.proposal then
+            why_move = ("You set this in Renoise. My proposal was to %s."):format(
+              plan_lib.brief(move.proposal)
+            )
+          elseif move.evidence and move.note then
             why_move = move.note .. " " .. move.evidence
           elseif move.note then
             why_move = move.reason .. " " .. move.note
@@ -719,6 +761,9 @@ function M.build(app)
   -- is enough.
   local TICK_MS = 55
   local ticks = 0
+  -- About twice a second, look for changes that the user made in Renoise.
+  local SYNC_TICKS = 9
+  local can_sync = true
   local animate ---@type fun()
   ---@return boolean go_on
   local function frame()
@@ -733,6 +778,13 @@ function M.build(app)
       return false
     end
     face.time = face.time + TICK_MS / 1000
+    if can_sync and mine and not S.busy and ticks % SYNC_TICKS == 0 then
+      local ok, problem = pcall(session.sync)
+      if not ok then
+        can_sync = false -- an error on every tick helps nobody
+        app.log_sink("error", "looking at the song failed: " .. tostring(problem))
+      end
+    end
     if S.busy then
       face.view:update()
       board.time = face.time

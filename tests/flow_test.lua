@@ -144,6 +144,8 @@ do -- The line above the plan.
   t.check(flow.hint(done):find "they do" ~= nil, "hint: after Apply")
   done.checked = true
   t.check(flow.hint(done):find "changed" ~= nil, "hint: after Check")
+  done.hand = true
+  t.check(flow.hint(done):find "grey picture" ~= nil, "hint: the user's own settings are explained")
 end
 
 do -- The header.

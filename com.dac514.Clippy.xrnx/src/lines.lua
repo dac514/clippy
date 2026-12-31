@@ -42,6 +42,7 @@ end
 ---@field unknown integer? Tracks whose role could not be guessed at all.
 ---@field heard string? Which part of the song was listened to, when it was not all of it.
 ---@field notes string[]
+---@field pending boolean? True when Apply would change the song.
 
 ---Which part of the song Clippy listened to, as a sentence. Nothing for the
 ---whole song.
@@ -130,6 +131,9 @@ function M.plan(s)
   for _, note in ipairs(s.notes) do
     parts[#parts + 1] = note
   end
+  if closing and s.pending == false then
+    closing = "All of my plan is in the song already."
+  end
   parts[#parts + 1] = closing
   return mood, table.concat(parts, " ")
 end
@@ -149,6 +153,37 @@ function M.complaint(label, advice, switched)
       advice,
       count(switched, "change", "changes")
     )
+end
+
+---What Clippy says when it sees what the user did to one of its devices.
+---@param kind "changed"|"removed"|"back"
+---@param device string The device, without the mark: "EQ".
+---@param track string
+---@return Mood, string
+function M.noticed(kind, device, track)
+  if kind == "removed" then
+    return "idle",
+      ("I see that you removed my %s on %s. I leave it out. Tick its changes to bring it back."):format(
+        device,
+        track
+      )
+  elseif kind == "back" then
+    return "idle", ("My %s on %s is back."):format(device, track)
+  end
+  return "idle",
+    (
+      "I see that you changed my %s on %s. Your settings are part of the plan now, and I keep them. "
+      .. "Reset, next to a change, brings back what I proposed."
+    ):format(device, track)
+end
+
+---@param n integer Devices of Clippy that went back.
+---@return Mood, string
+function M.undone(n)
+  if n == 0 then
+    return "sorry", "You undid the last Apply. My devices are out of the song."
+  end
+  return "sorry", "You undid the last Apply. My devices are as they were before it."
 end
 
 ---@return Mood, string
@@ -187,6 +222,7 @@ end
 ---@field lines string[] Per-move results, most telling first.
 ---@field adjusting boolean True while the loudness is corrected with another pass.
 ---@field stuck boolean? True when the limiter and the level cannot go further.
+---@field hands_off boolean? True when the user set the limiter or the level.
 
 ---@param s CheckSummary
 ---@return Mood, string
@@ -208,6 +244,8 @@ function M.checked(s)
   if s.adjusting then
     parts[#parts + 1] = "I am adjusting the level and will measure again."
     mood = "listening"
+  elseif s.hands_off and math.abs(s.lufs - s.target) > 0.7 then
+    parts[#parts + 1] = "You set the level on the master yourself, so I leave it as it is."
   elseif s.stuck then
     parts[#parts + 1] = "The limiter and the level are at their limits, so I cannot get closer."
   end

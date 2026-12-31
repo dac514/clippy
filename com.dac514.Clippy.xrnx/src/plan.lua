@@ -38,18 +38,24 @@ local M = {}
 
 ---@class Move
 ---@field id string Unique inside its track.
----@field kind "fault"|"wish"|"complaint"|"book"|"match"
+---@field kind "fault"|"wish"|"complaint"|"book"|"match"|"yours"
 ---@field device "eq"|"filter"|"compressor"|"maximizer"|"gainer"|"dc"|"stereo"|"reverb"
 ---@field on boolean
 ---@field disabled string? When set, the move cannot be switched on. The text says why.
 ---@field wish boolean? True for a taste move. The dialog lists it under Wishes.
 ---@field hand boolean? The user set the values of this move in Renoise.
+---@field proposal Move? With `hand`: what Clippy proposes. nil for a move that is the user's own.
+---@field removed boolean? The user took this out in Renoise.
+---@field yields boolean? Clippy leaves this out, because a change of the user's own does the same.
+---@field raw table<integer, number>? With `hand`: the exact parameter values, by index.
+---@field restore table<integer, number>? After a reset: parameter values that Apply puts back.
+---@field problems string[]? Ids of the problems that the user picked and that asked for this move.
 ---@field label string
 ---@field rule string Where the rule comes from, for example "Kick drum / Mud".
 ---@field reason string The advice, as a sentence.
 ---@field evidence string? What the measurement showed.
 ---@field note string? A caveat, for example "Listen to confirm".
----@field shape string? eq: "bell", "low_shelf", "high_shelf"; filter: "highpass"
+---@field shape string? eq: "bell", "low_shelf", "high_shelf"; filter: "highpass". "other" when the user turned the device into something else.
 ---@field freq number? Hz
 ---@field gain number? dB
 ---@field max_cut number? For a measured cut: the deepest it may get, at any strength.
@@ -108,7 +114,8 @@ local DEVICES = {
   reverb = true,
 }
 
----Bring every number of a move into its allowed range.
+---Bring every number of a move into its allowed range. The user's own values
+---have no range: they are in the song already.
 ---@param move Move
 ---@return boolean valid false when the move cannot be used at all
 function M.clamp_move(move)
@@ -121,7 +128,9 @@ function M.clamp_move(move)
       if type(value) ~= "number" or value ~= value then
         return false
       end
-      move[field] = math.max(limits[1], math.min(limits[2], value))
+      if not move.hand then
+        move[field] = math.max(limits[1], math.min(limits[2], value))
+      end
     end
   end
   if move.device == "eq" and not (move.freq and move.gain) then
@@ -161,6 +170,27 @@ function M.active(track)
     end
   end
   return out
+end
+
+---The moves as Clippy proposes them, when the user changed some of them in
+---Renoise. nil when there is no difference.
+---@param track TrackPlan
+---@return Move[]?
+function M.proposal(track)
+  local out, differs = {}, false
+  for _, move in ipairs(track.moves) do
+    if move.hand or move.removed then
+      differs = true
+      if move.proposal then
+        out[#out + 1] = move.proposal
+      elseif move.kind ~= "yours" then
+        out[#out + 1] = move
+      end
+    elseif move.yields or (move.on and not move.disabled) then
+      out[#out + 1] = move
+    end
+  end
+  return differs and out or nil
 end
 
 ---@param plan Plan
@@ -212,7 +242,9 @@ end
 ---@param move Move
 ---@return string
 function M.describe(move)
-  if move.device == "eq" then
+  if move.shape == "other" then
+    return "Set by you"
+  elseif move.device == "eq" then
     local verb = move.gain < 0 and "Cut" or "Boost"
     if move.shape == "high_shelf" then
       return ("%s above %s, %s"):format(verb, M.hz(move.freq), M.db(move.gain))
@@ -253,7 +285,9 @@ end
 ---@param move Move
 ---@return string
 function M.brief(move)
-  if move.device == "eq" then
+  if move.shape == "other" then
+    return "set by you"
+  elseif move.device == "eq" then
     local verb = move.gain < 0 and "cut" or "boost"
     local where = M.hz(move.freq)
     if move.shape == "high_shelf" then

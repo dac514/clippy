@@ -138,7 +138,9 @@ end
 ---@param rate number?
 ---@return Coefficients?
 function M.for_move(move, rate)
-  if move.device == "filter" then
+  if move.shape == "other" then
+    return nil -- the user turned the device into something that has no model here
+  elseif move.device == "filter" then
     return M.highpass(move.freq, rate)
   elseif move.device == "eq" then
     if move.shape == "low_shelf" then

@@ -70,15 +70,21 @@ local NATIVE = "Audio/Effects/Native/"
 M.EQ_BANDS = 10
 M.EQ_BELLS = 8
 
+---The active moves for one kind of device. Moves that the user set come
+---first: a device that does one job takes its values from the first move.
 ---@param track TrackPlan
 ---@param device string
 ---@return Move[]
 local function moves_for(track, device)
-  local out = {}
+  local out, rest = {}, {}
   for _, move in ipairs(plan_lib.active(track)) do
     if move.device == device then
-      out[#out + 1] = move
+      local list = move.hand and out or rest
+      list[#list + 1] = move
     end
+  end
+  for _, move in ipairs(rest) do
+    out[#out + 1] = move
   end
   return out
 end
@@ -115,7 +121,9 @@ end
 local function highpass(moves)
   local freq = 0
   for _, move in ipairs(moves) do
-    freq = math.max(freq, move.freq)
+    if move.hand or not moves[1].hand then
+      freq = math.max(freq, move.freq)
+    end
   end
   return {
     key = "hp",
@@ -234,6 +242,42 @@ local function compressor(move)
   }
 end
 
+---Put exact parameter values into a spec: the ones that the user set, and the
+---ones that a reset brings back. The user's values win over the plan's own.
+---@param spec DeviceSpec
+local function exact(spec)
+  local position = {}
+  for i, param in ipairs(spec.params) do
+    position[param.index] = i
+  end
+  ---@param values table<integer, number>?
+  ---@param replace boolean?
+  local function merge(values, replace)
+    if not values then
+      return
+    end
+    local indices = {}
+    for index in pairs(values) do
+      indices[#indices + 1] = index
+    end
+    table.sort(indices)
+    for _, index in ipairs(indices) do
+      if not position[index] then
+        spec.params[#spec.params + 1] = { index = index, value = values[index] }
+        position[index] = #spec.params
+      elseif replace then
+        spec.params[position[index]] = { index = index, value = values[index] }
+      end
+    end
+  end
+  if spec.key ~= "eq" then
+    merge(spec.moves[1].raw, true)
+    for _, move in ipairs(spec.moves) do
+      merge(move.restore)
+    end
+  end
+end
+
 ---The device specs for one track, in the order of the signal chain.
 ---@param track TrackPlan
 ---@return DeviceSpec[] specs, Move[] dropped Moves that did not fit into the EQ.
@@ -320,6 +364,9 @@ function M.build(track)
     }
   end
 
+  for _, spec in ipairs(specs) do
+    exact(spec)
+  end
   return specs, dropped
 end
 
@@ -427,6 +474,12 @@ end
 ---@field key string
 ---@field asked table<integer, number> What the plan asked for, by parameter index.
 ---@field values table<integer, number> Every parameter, as the device showed it right after.
+---@field seen table<integer, number> Every parameter, as it was when Clippy last looked.
+---@field moves string[] Ids of the moves that the device carries out.
+---@field labels table<string, string> Their labels, by id.
+---@field edited table<string, boolean> The moves that held the user's own values at that Apply, by id.
+---@field bands table<integer, string[]> eq: the ids of the moves in each band.
+---@field gone boolean? The user removed the device in Renoise.
 
 ---True when the song holds what the plan asks for. An automated parameter
 ---does not count, because the song itself moves it.

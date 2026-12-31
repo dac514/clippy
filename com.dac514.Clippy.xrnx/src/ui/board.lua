@@ -43,6 +43,9 @@ local COLOR = {
   dim = { 132, 140, 158 },
   asking = { 236, 184, 76 },
   yours = { fill = { 60, 64, 74, 255 }, title = { 186, 192, 206 } },
+  -- The picture of a device whose settings the user changed. Grey is the
+  -- user's colour, so the block is half theirs and half Clippy's.
+  hand = { 255, 184, 108, 255 },
   add = {
     fill = { 58, 44, 32, 255 },
     edge = { 236, 150, 60, 255 },
@@ -107,6 +110,20 @@ local function rounded(ctx, x, y, w, h, r)
   ctx:quadratic_curve_to(x + w, y, x + w, y + r)
   ctx:line_to(x + w, y + h - r)
   ctx:quadratic_curve_to(x + w, y + h, x + w - r, y + h)
+  ctx:line_to(x + r, y + h)
+  ctx:quadratic_curve_to(x, y + h, x, y + h - r)
+  ctx:line_to(x, y + r)
+  ctx:quadratic_curve_to(x, y, x + r, y)
+  ctx:close_path()
+end
+
+---The left part of a block: round on the left and straight on the right.
+---@param ctx renoise.Views.Canvas.Context
+local function left_part(ctx, x, y, w, h, r)
+  ctx:begin_path()
+  ctx:move_to(x + r, y)
+  ctx:line_to(x + w, y)
+  ctx:line_to(x + w, y + h)
   ctx:line_to(x + r, y + h)
   ctx:quadratic_curve_to(x, y + h, x, y + h - r)
   ctx:line_to(x, y + r)
@@ -561,7 +578,20 @@ function M.new(vb, id, opts)
               ctx:stroke()
               ctx:set_line_dash {}
             end
-            picture(ctx, block, item.x + PAD, top + 8, PICTURE, 18, colors.picture)
+            if block.hand then
+              left_part(ctx, item.x + 1.5, top + 4.5, PICTURE + PAD + 1, 25, 4)
+              ctx.fill_color = COLOR.yours.fill
+              ctx:fill()
+            end
+            picture(
+              ctx,
+              block,
+              item.x + PAD,
+              top + 8,
+              PICTURE,
+              18,
+              block.hand and COLOR.hand or colors.picture
+            )
           end
         end
       end

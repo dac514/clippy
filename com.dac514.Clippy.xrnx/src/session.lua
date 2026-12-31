@@ -7,7 +7,9 @@
 
 local apply = require "src.apply"
 local board = require "src.board"
+local devices = require "src.devices"
 local flow = require "src.flow"
+local hand = require "src.hand"
 local rulebook = require "src.rules.mix"
 local lines = require "src.lines"
 local listen = require "src.listen"
@@ -40,7 +42,9 @@ local M = {}
 ---@field selected integer Track index.
 ---@field busy "listening"|"checking"|nil
 ---@field progress { done: integer, total: integer, track: integer? }? While busy: the render that runs.
----@field written table<integer, table<string, WrittenDevice>> What the last Apply put into the song, by track index and device name.
+---@field written Written What the last Apply put into the song.
+---@field edits HandEdits What the user changed about Clippy's devices in Renoise.
+---@field noticed table<string, boolean> The devices whose change Clippy has spoken about.
 ---@field mood Mood
 ---@field speech string
 local S = {
@@ -50,6 +54,8 @@ local S = {
   switches = {},
   complaints = {},
   written = {},
+  edits = {},
+  noticed = {},
   boldness = "normal",
   target = "streaming",
   range = "busy",
@@ -142,23 +148,135 @@ function M.target_lufs()
   return master.target(S.target).lufs
 end
 
----Build the plan again from the current state. Does not touch the song.
-local function replan()
+---@param edits HandEdits?
+---@return Plan
+local function build(edits)
   local info = assert(S.info)
   local role_map = {}
   for _, track in ipairs(info.tracks) do
     role_map[track.index] = M.role(track.index)
   end
-  S.plan = planner.build(info, {
+  return planner.build(info, {
     roles = role_map,
     measurements = S.measurements,
     boldness = planner.BOLDNESS[S.boldness],
     switches = S.switches,
     complaints = S.complaints,
+    edits = edits,
     target_lufs = master.target(S.target).lufs,
     correction = S.correction,
     reference = S.reference,
   })
+end
+
+---Build the plan again from the current state. Does not touch the song.
+local function replan()
+  S.plan = build(S.edits)
+  hand.place(S.plan, S.written)
+end
+
+---A problem was taken out. A change that was in the plan only for this problem
+---goes with it, also when the user gave it other values.
+---@param id string Problem id.
+local function drop_edits_for(id)
+  local bare = build(nil)
+  for _, track_plan in ipairs(assert(S.plan).tracks) do
+    local edits = S.edits[track_plan.track]
+    for _, move in ipairs(edits and track_plan.moves or {}) do
+      for _, problem in ipairs(move.problems or {}) do
+        if edits and problem == id and edits[move.id] then
+          local left = plan_lib.find(bare, track_plan.track)
+          local wanted = false
+          for _, other in ipairs(left and plan_lib.active(left) or {}) do
+            wanted = wanted or other.id == move.id
+          end
+          if not wanted then
+            edits[move.id] = nil
+          end
+        end
+      end
+    end
+  end
+end
+
+---What an Apply must keep, so that Take it back also restores what Clippy
+---knows about its devices.
+---@return { written: Written, edits: HandEdits }
+local function knowledge()
+  return { written = hand.copy(S.written), edits = hand.copy(S.edits) }
+end
+
+---The comparison with the last Check, or the last Check itself, is out of date.
+local function forget_check()
+  S.after, S.comparisons = nil, {}
+end
+
+---@param a SongInfo
+---@param b SongInfo
+---@return boolean
+local function same_devices(a, b)
+  for i, track in ipairs(a.tracks) do
+    local other = b.tracks[i]
+    if #track.devices ~= #other.devices then
+      return false
+    end
+    for d, device in ipairs(track.devices) do
+      local theirs = other.devices[d]
+      if device.display_name ~= theirs.display_name or device.active ~= theirs.active then
+        return false
+      end
+    end
+  end
+  return true
+end
+
+---Look at the song and take over what the user changed in it. Without a
+---change this only reads. The dialog calls it all the time, and every action
+---calls it first.
+---@return boolean changed
+function M.sync()
+  local current = renoise.song()
+  if S.busy or not S.info or not current or #S.info.tracks ~= #current.tracks then
+    return false -- new tracks are handled by `refresh`
+  end
+  local info = song_reader.read(current, S.info)
+  local last = apply.history[#apply.history]
+  local keep = last and last.keep
+  if keep and hand.was_undone(info, S.written, keep.written) then
+    table.remove(apply.history)
+    S.written, S.edits = keep.written, keep.edits
+    S.info = info
+    hand.sync(info, S.written, S.edits)
+    forget_check()
+    replan()
+    say(lines.undone((apply.count(current))))
+    changed()
+    return true
+  end
+  local events, moved = hand.sync(info, S.written, S.edits)
+  if not moved and same_devices(S.info, info) then
+    return false
+  end
+  S.info = info
+  if moved then
+    forget_check()
+    replan()
+    for _, event in ipairs(events) do
+      local key = ("%d %s %s"):format(event.track, event.name, event.kind)
+      if not S.noticed[key] then
+        S.noticed[key] = true
+        say(
+          lines.noticed(
+            event.kind,
+            event.name:sub(#devices.MARK + 1),
+            info.tracks[event.track].name
+          )
+        )
+      end
+    end
+  end
+  changed()
+  return true
 end
 
 ---@return PlanSummary
@@ -192,6 +310,7 @@ local function summary()
     tracks = tracks,
     asking = asking,
     unknown = unknown,
+    pending = board.pending(board.rows(S.info, plan, M.role, S.written)),
     heard = S.listened
         and lines.heard(S.listened.range, S.listened.first, S.listened.last, S.listened.total)
       or nil,
@@ -218,13 +337,14 @@ function M.refresh(forget)
     S.measurements, S.after, S.comparisons = nil, nil, {}
     S.listened = nil
     S.correction, S.passes = 0, 0
-    S.written = {}
+    S.written, S.edits, S.noticed = {}, {}, {}
     S.reference, S.reference_name = nil, nil
     if forget then
       apply.reset()
     end
   end
   S.info = info
+  hand.sync(info, S.written, S.edits)
   S.guesses = roles_lib.guess_all(info, S.measurements)
   S.selected = math.max(1, math.min(#info.tracks, S.selected))
   replan()
@@ -282,8 +402,33 @@ end
 ---@param move_id string
 ---@param on boolean
 function M.switch(index, move_id, on)
+  local edit = (S.edits[index] or {})[move_id]
+  if on and edit and edit.off then
+    edit.off = nil
+    if not edit.fields then
+      S.edits[index][move_id] = nil
+    end
+  end
   S.switches[index] = S.switches[index] or {}
   S.switches[index][move_id] = on
+  replan()
+  changed()
+end
+
+---Bring one change back to what Clippy proposes, after the user changed it or
+---took it out in Renoise. A change that is the user's own goes away.
+---@param index integer
+---@param move_id string
+function M.reset_move(index, move_id)
+  hand.reset(S.written, S.edits, index, move_id)
+  if S.switches[index] and S.switches[index][move_id] == false then
+    S.switches[index][move_id] = nil
+  end
+  for key in pairs(S.noticed) do
+    if key:match "^%d+" == tostring(index) then
+      S.noticed[key] = nil
+    end
+  end
   replan()
   changed()
 end
@@ -332,6 +477,7 @@ function M.toggle_complaint(id, track)
   for i, complaint in ipairs(S.complaints) do
     if complaint.problem == id and complaint.track == track then
       table.remove(S.complaints, i)
+      drop_edits_for(id)
       replan()
       say(lines.plan(summary()))
       changed()
@@ -473,6 +619,7 @@ function M.apply()
   if S.busy or not S.plan or not in_sync() then
     return nil
   end
+  M.sync()
   local moves = plan_lib.count(S.plan)
   local owned, bypassed = apply.count(song())
   if moves == 0 and owned == 0 then
@@ -484,7 +631,8 @@ function M.apply()
     apply.set_bypass(song(), false) -- the comparison by ear is over
   end
   local report
-  report, S.written = apply.apply(song(), S.plan, S.written)
+  report, S.written = apply.apply(song(), S.plan, S.written, knowledge())
+  hand.settle(S.edits)
   S.after, S.comparisons = nil, {}
   S.info = song_reader.read(song(), S.info)
   say(lines.applied(report))
@@ -500,6 +648,7 @@ function M.check()
   if S.busy or not in_sync() then
     return false
   end
+  M.sync()
   if not S.measurements then
     say(lines.problem "Let me listen first, so that I have something to compare with.")
     changed()
@@ -553,13 +702,17 @@ function M.check()
       local target = M.target_lufs()
       local error_db = target - m.lufs
       local master_plan = plan_lib.find(S.plan, index)
-      local limited = false
+      local limited, hands_off = false, false
       for _, move in ipairs(master_plan and plan_lib.active(master_plan) or {}) do
         if move.id == "loudness" then
           limited = true
         end
+        if move.hand and (move.device == "maximizer" or move.device == "gainer") then
+          hands_off = true
+        end
       end
       local adjusting = limited
+        and not hands_off
         and not m.silent
         and math.abs(error_db) > 0.5
         and S.passes < M.MAX_PASSES
@@ -584,6 +737,7 @@ function M.check()
         lines = report,
         adjusting = adjusting,
         stuck = stuck,
+        hands_off = hands_off,
       })
       changed()
       if adjusting then
@@ -609,11 +763,15 @@ function M.take_back()
   if S.busy then
     return
   end
-  local done, reason = apply.take_back(song())
+  M.sync()
+  local done, reason, keep = apply.take_back(song())
   if done then
-    S.after, S.comparisons = nil, {}
-    S.written = {}
+    forget_check()
+    keep = keep or { written = {}, edits = {} }
+    S.written, S.edits = keep.written, keep.edits
     S.info = song_reader.read(song(), S.info)
+    hand.sync(S.info, S.written, S.edits)
+    replan()
     say(lines.taken_back())
   else
     say(lines.problem(reason or "There is nothing to take back."))
@@ -626,10 +784,12 @@ function M.remove_all()
   if S.busy then
     return
   end
-  local removed = apply.remove_all(song())
-  S.after, S.comparisons = nil, {}
+  M.sync()
+  local removed = apply.remove_all(song(), knowledge())
+  forget_check()
   S.written = {}
   S.info = song_reader.read(song(), S.info)
+  replan()
   say(lines.removed(removed))
   changed()
 end
@@ -665,8 +825,15 @@ function M.flow()
   if S.info then
     rows = board.rows(S.info, listened and S.plan or nil, M.role, S.written)
   end
+  local by_hand = false
+  for _, row in ipairs(rows) do
+    for _, block in ipairs(row.blocks) do
+      by_hand = by_hand or block.hand == true
+    end
+  end
   return {
     busy = S.busy,
+    hand = by_hand,
     listened = listened,
     moves = S.plan and plan_lib.count(S.plan) or 0,
     in_song = count,

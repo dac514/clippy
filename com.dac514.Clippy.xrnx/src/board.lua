@@ -21,6 +21,7 @@ local M = {}
 ---@field short string? The same in a few characters, for a crowded row.
 ---@field moves Move[]? The moves that the device carries out.
 ---@field off boolean? The device is in the song and switched off.
+---@field hand boolean? The device holds settings that the user made in Renoise.
 
 ---@class BoardRow
 ---@field track integer Track index.
@@ -47,10 +48,14 @@ end
 ---@return string short The same in a few characters, for a crowded row.
 function M.detail(spec)
   local first = spec.moves[1]
-  if spec.key == "hp" then
+  if first.shape == "other" then
+    return "set by you", "set by you"
+  elseif spec.key == "hp" then
     local freq = 0
     for _, move in ipairs(spec.moves) do
-      freq = math.max(freq, move.freq or 0)
+      if move.hand or not first.hand then
+        freq = math.max(freq, move.freq or 0)
+      end
     end
     return "cut everything below " .. plan_lib.hz(freq), "below " .. plan_lib.hz(freq)
   elseif spec.key == "eq" then
@@ -194,8 +199,13 @@ function M.blocks(track, track_plan, written)
     if device then
       kind = devices.same(spec, device, (written or {})[spec.name]) and "keep" or "change"
     end
+    local hand = false
+    for _, move in ipairs(spec.moves) do
+      hand = hand or move.hand == true
+    end
     blocks[#blocks + 1] = {
       kind = kind,
+      hand = hand,
       key = spec.key,
       title = spec.name:sub(#devices.MARK + 1),
       detail = long,
@@ -220,7 +230,7 @@ end
 ---@param info SongInfo
 ---@param plan Plan?
 ---@param role_of (fun(index: integer): string)? Default: the role in the plan.
----@param written table<integer, table<string, WrittenDevice>>? What the last Apply put into the song, by track index and device name.
+---@param written Written? What the last Apply put into the song.
 ---@return BoardRow[]
 function M.rows(info, plan, role_of, written)
   local ordered = {} ---@type SongTrack[]

@@ -49,6 +49,7 @@ local LOW_BOOST_BELOW_HZ = 150
 ---@field boldness number? Scale for gains. Default 1.
 ---@field switches table<integer, table<string, boolean>>? The user's on/off choices per move id.
 ---@field complaints Complaint[]?
+---@field edits HandEdits? What the user changed about Clippy's devices in Renoise.
 ---@field target_lufs number? Default: the first target of `src/rules/master.lua`.
 ---@field correction number? Loudness correction from the before and after check.
 ---@field reference Measurement? A reference track to match the master to.
@@ -262,11 +263,108 @@ local function force_rule(track, rule, section, m, problem)
     track.moves[#track.moves + 1] = move
   end
   move.kind = "complaint"
-  move.note = ('You said "%s".'):format(problem.label)
+  move.problems = move.problems or {}
+  move.problems[#move.problems + 1] = problem.id
+  move.note = move.note
+      and move.note:find "^You said"
+      and ('%s You said "%s".'):format(move.note, problem.label)
+    or ('You said "%s".'):format(problem.label)
   if not move.disabled then
     move.on = true
   end
   return move
+end
+
+-- The fields of a move that the user can change through a device.
+local HAND_FIELDS = {
+  "shape",
+  "freq",
+  "gain",
+  "q",
+  "octaves",
+  "ratio",
+  "attack_ms",
+  "release_ms",
+  "threshold_db",
+  "makeup_db",
+  "boost_db",
+  "ceiling_db",
+  "gain_db",
+  "room",
+  "wet_db",
+}
+
+---Put the user's own values into the plan of a track. A change that no rule
+---asks for any more stays, as a move of the user's own.
+---@param track TrackPlan
+---@param edits table<string, HandEdit>
+local function take_edits(track, edits)
+  local ids = {}
+  for id in pairs(edits) do
+    ids[#ids + 1] = id
+  end
+  table.sort(ids)
+  for _, id in ipairs(ids) do
+    local edit = edits[id]
+    local move = find_move(track.moves, id)
+    if move and edit.restore then
+      move.restore = edit.restore
+    end
+    if edit.fields then
+      if move then
+        local proposal = {}
+        for key, value in pairs(move) do
+          proposal[key] = value
+        end
+        move.proposal = proposal
+        move.disabled = nil
+      else
+        ---@type Move
+        move = {
+          id = id,
+          kind = "yours",
+          device = edit.device,
+          on = true,
+          label = edit.label or "Yours",
+          rule = "Your own setting",
+          reason = "You set this in Renoise.",
+        }
+        track.moves[#track.moves + 1] = move
+      end
+      for _, field in ipairs(HAND_FIELDS) do
+        if edit.fields[field] ~= nil then
+          move[field] = edit.fields[field]
+        end
+      end
+      move.hand, move.on, move.raw = true, true, edit.raw
+    end
+  end
+end
+
+---A change by the user's own hand does the job already, so an automatic change
+---for the same place goes off. Otherwise the two would add up.
+---@param track TrackPlan
+---@param by_hand table<string, boolean> The moves that the user switched.
+local function yield_to_hand(track, by_hand)
+  for _, move in ipairs(track.moves) do
+    if move.on and not move.hand and by_hand[move.id] == nil then
+      for _, own in ipairs(track.moves) do
+        local same_job = false
+        if own.on and own.hand and own.device == move.device then
+          if move.device ~= "eq" then
+            same_job = true -- the device does one job, and the user set it
+          elseif own.kind == "yours" and own.gain * move.gain > 0 then
+            same_job = math.abs(math.log(own.freq / move.freq)) < math.log(2) / 3
+          end
+        end
+        if same_job then
+          move.on, move.yields = false, true
+          move.note = "Your own change already does this."
+          break
+        end
+      end
+    end
+  end
 end
 
 ---True when a complaint applies to this track.
@@ -468,7 +566,12 @@ function M.build(info, opts)
     end
   end
 
-  -- 4. The user's switches.
+  -- 4. What the user changed in Renoise, then the user's switches.
+  for index, edits in pairs(opts.edits or {}) do
+    if by_index[index] then
+      take_edits(by_index[index], edits)
+    end
+  end
   for index, switches in pairs(opts.switches or {}) do
     local track_plan = by_index[index]
     if track_plan then
@@ -478,6 +581,18 @@ function M.build(info, opts)
           move.on = on
         end
       end
+    end
+  end
+
+  for index, edits in pairs(opts.edits or {}) do
+    if by_index[index] then
+      for id, edit in pairs(edits) do
+        local move = edit.off and find_move(by_index[index].moves, id)
+        if move then
+          move.on, move.removed = false, true
+        end
+      end
+      yield_to_hand(by_index[index], (opts.switches or {})[index] or {})
     end
   end
 
@@ -491,6 +606,7 @@ function M.build(info, opts)
       for _, move in ipairs(by_index[track.index].moves) do
         local automatic = (move.kind == "fault" or move.kind == "complaint")
           and by_hand[move.id] == nil
+          and not move.hand
         if move.on and automatic and move.device == "eq" and move.gain < 0 then
           for _, other in ipairs(info.tracks) do
             local inside = other.index ~= track.index
@@ -518,7 +634,12 @@ function M.build(info, opts)
   if no_hiss_boosts then
     for _, track_plan in ipairs(plan.tracks) do
       for _, move in ipairs(track_plan.moves) do
-        if move.device == "eq" and move.gain > 0 and move.freq >= 8000 and move.freq <= 12000 then
+        local hiss = move.device == "eq"
+          and not move.hand
+          and move.gain > 0
+          and move.freq >= 8000
+          and move.freq <= 12000
+        if hiss then
           move.on = false
           move.disabled = "Boosts in 8 to 12 kHz add hiss."
         end
@@ -554,7 +675,7 @@ function M.build(info, opts)
         and move.gain > 0
         and move.freq < LOW_BOOST_BELOW_HZ
       if low_boost and track_plan.role ~= "master" then
-        if boosted >= low_boost_tracks then
+        if boosted >= low_boost_tracks and not move.hand then
           move.on = false
           move.disabled =
             "Enough tracks boost the bass already. Low boosts on many tracks can cancel each other."
@@ -569,14 +690,25 @@ function M.build(info, opts)
   end
 
   -- 6. Boldness, then the limits.
+  ---@param move Move
+  local function scale(move)
+    if move.device == "eq" and move.kind ~= "match" then
+      move.gain = move.gain * boldness
+      -- A measured cut has a limit, and Bold does not go past it.
+      if move.max_cut and move.gain < -move.max_cut then
+        move.gain = -move.max_cut
+      end
+    end
+  end
   for _, track_plan in ipairs(plan.tracks) do
     for _, move in ipairs(track_plan.moves) do
-      if move.device == "eq" and move.kind ~= "match" then
-        move.gain = move.gain * boldness
-        -- A measured cut has a limit, and Bold does not go past it.
-        if move.max_cut and move.gain < -move.max_cut then
-          move.gain = -move.max_cut
-        end
+      -- The user's own values stay as they are. Only the proposal behind them
+      -- follows the strength.
+      if not move.hand then
+        scale(move)
+      elseif move.proposal then
+        scale(move.proposal)
+        plan_lib.clamp_move(move.proposal)
       end
     end
   end
