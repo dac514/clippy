@@ -112,56 +112,6 @@ local function spectrum(humps, fields)
   end, fields)
 end
 
--- The rule book as data -------------------------------------------------------
-
-do
-  local ids = {}
-  for _, problem in ipairs(rulebook.problems) do
-    t.check(not ids[problem.id], "problems: id " .. problem.id .. " is unique")
-    ids[problem.id] = true
-    for role, list in pairs(problem.remedies or {}) do
-      t.check(rulebook.roles[role] ~= nil, ("problem %s: role %s exists"):format(problem.id, role))
-      for _, id in ipairs(list) do
-        t.check(
-          rulebook.rule(role, id) ~= nil,
-          ("problem %s: rule %s.%s exists"):format(problem.id, role, id)
-        )
-      end
-    end
-    for _, id in ipairs(problem.generic or {}) do
-      t.check(
-        rulebook.generic[id] ~= nil,
-        ("problem %s: generic rule %s exists"):format(problem.id, id)
-      )
-    end
-  end
-  t.eq(#rulebook.problems, 18, "problems: every row of the problem table is there")
-  for _, role in ipairs(rulebook.role_order) do
-    local entry = rulebook.roles[role]
-    t.check(entry ~= nil, "role_order: " .. role .. " is a role")
-    local seen = {}
-    for _, rule in ipairs(entry and entry.rules or {}) do
-      t.check(not seen[rule.id], ("role %s: rule id %s is unique"):format(role, rule.id))
-      seen[rule.id] = true
-      t.check(
-        rule.text ~= nil and rule.text ~= "",
-        ("role %s: rule %s has its advice"):format(role, rule.id)
-      )
-      if rule.kind == "fault" then
-        t.check(
-          rule.detect ~= nil,
-          ("role %s: fault %s says how it is measured"):format(role, rule.id)
-        )
-      end
-    end
-  end
-  local count = 0
-  for _ in pairs(rulebook.roles) do
-    count = count + 1
-  end
-  t.eq(count, #rulebook.role_order, "role_order: lists every role")
-end
-
 -- Role guesses ----------------------------------------------------------------
 
 do

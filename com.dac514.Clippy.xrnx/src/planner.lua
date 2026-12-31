@@ -25,6 +25,8 @@ local M = {}
 
 M.BOLDNESS = { gentle = 0.6, normal = 1.0, bold = 1.4 }
 
+-- The deepest cut that a measurement may ask for, unless the rule sets `max_cut`.
+local MAX_CUT_DB = 6
 -- A narrow peak must stand this far above its surroundings to count as a resonance.
 local RESONANCE_DB = 8
 -- On pitched sounds the spectrum is smoothed before peaks are looked for, so a
@@ -189,9 +191,10 @@ local function evaluate_fault(rule, section, m, pitched)
     if pitched then
       narrow = (detect == "peak") and math.min(narrow, PITCHED_PEAK_DB) or math.huge
     end
+    local deepest = rule.max_cut or MAX_CUT_DB
     if peak_freq and prominence >= narrow and prominence >= bump + 3 then
       move.freq = peak_freq
-      move.gain = -clamp(prominence * (pitched and 0.6 or 0.4), 2, 6)
+      move.gain = -clamp(prominence * (pitched and 0.6 or 0.4), math.min(2, deepest), deepest)
       move.q = math.max(rule.q or 1.4, pitched and 2 or 3)
       move.evidence = ("A peak at %s stands %.0f dB above its surroundings."):format(
         hz(peak_freq),
@@ -199,7 +202,7 @@ local function evaluate_fault(rule, section, m, pitched)
       )
     elseif detect == "excess" and bump >= rule.threshold then
       move.freq = measure.strongest(m, lo, hi) or rule.freq
-      move.gain = -clamp(bump * 0.75, 1.5, 6)
+      move.gain = -clamp(bump * 0.75, math.min(1.5, deepest), deepest)
       move.evidence = ("%s to %s is %.1f dB above its neighbours."):format(hz(lo), hz(hi), bump)
     else
       return nil

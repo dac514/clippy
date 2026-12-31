@@ -32,6 +32,7 @@ local M = {}
 ---@field freq number? Default frequency in Hz.
 ---@field range number[]? {lo, hi}: the measurement picks the frequency inside.
 ---@field gain number? dB at normal strength. Negative is a cut.
+---@field max_cut number? The deepest cut in dB that a measurement may ask for. Default 6.
 ---@field q number?
 ---@field detect RuleDetect? How a measurement proves a fault.
 ---@field threshold number? dB; the meaning depends on `detect`.
