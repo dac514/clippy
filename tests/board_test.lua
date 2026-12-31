@@ -4,59 +4,12 @@
 ]]
 
 local t = require "tests.helper"
+local fake = require "tests.fake"
 local board = require "src.board"
+local devices = require "src.devices"
 local plan_lib = require "src.plan"
 
----A move for tests, with the required fields filled in.
----@param fields table
----@return Move
-local function mv(fields)
-  ---@type Move
-  local move =
-    { id = "m", kind = "fault", device = "eq", on = true, label = "", rule = "", reason = "" }
-  for key, value in pairs(fields) do
-    move[key] = value
-  end
-  return move
-end
-
----A device of the song for tests.
----@param name string
----@param owned boolean?
----@param active boolean?
----@return SongDevice
-local function dev(name, owned, active)
-  return {
-    name = name,
-    display_name = name,
-    path = "Audio/Effects/Native/" .. name,
-    owned = owned == true,
-    active = active ~= false,
-  }
-end
-
----A track of the song for tests.
----@param index integer
----@param name string
----@param fields table?
----@return SongTrack
-local function track(index, name, fields)
-  ---@type SongTrack
-  local entry = {
-    index = index,
-    name = name,
-    type = "sequencer",
-    depth = 0,
-    instruments = {},
-    samples = {},
-    has_reverb = false,
-    devices = {},
-  }
-  for key, value in pairs(fields or {}) do
-    entry[key] = value
-  end
-  return entry
-end
+local mv, dev, track = fake.move, fake.device, fake.track
 
 ---@param blocks BoardBlock[]
 ---@return string kinds and titles, for a quick comparison
@@ -215,14 +168,9 @@ do
   t.eq(quiet[1].detail, "keep the peaks under -1.0 dB", "blocks: a limiter without a boost")
 
   -- After Apply the devices are in the song.
-  local applied = track(1, "Kick", {
-    devices = {
-      dev "Delay",
-      dev("Clippy High-pass", true),
-      dev("Clippy EQ", true, false),
-      dev "#Send",
-    },
-  })
+  local mine = fake.chain(tp { cut, highpass })
+  mine[2].active = false
+  local applied = track(1, "Kick", { devices = { dev "Delay", mine[1], mine[2], dev "#Send" } })
   blocks = board.blocks(applied, tp { cut, highpass })
   t.eq(
     shape(blocks),
@@ -238,6 +186,45 @@ do
     shape(blocks),
     "yours:Delay | keep:EQ | remove:High-pass | yours:#Send",
     "blocks: a device that is no longer wanted is marked"
+  )
+
+  -- A device that stays but gets other settings is not up to date.
+  blocks = board.blocks(applied, tp { cut, boost, highpass })
+  t.eq(
+    shape(blocks),
+    "yours:Delay | keep:High-pass | change:EQ | yours:#Send",
+    "blocks: a device whose settings change is marked"
+  )
+  local steeper = mv { id = "rumble", device = "filter", shape = "highpass", freq = 120 }
+  blocks = board.blocks(applied, tp { cut, steeper })
+  t.eq(blocks[2].kind, "change", "blocks: another cutoff is a change too")
+
+  -- What the device shows can differ from what was asked for. That is still
+  -- up to date, as long as the plan asks for the same.
+  local spec = devices.build(tp { highpass })[1]
+  local odd = fake.applied(spec)
+  local asked = {}
+  for _, param in ipairs(spec.params) do
+    asked[param.index] = param.value
+  end
+  odd.values[2] = odd.values[2] + 0.01
+  local other = track(1, "Kick", { devices = { odd } })
+  t.eq(board.blocks(other, tp { highpass })[1].kind, "change", "blocks: another value is a change")
+  local written =
+    { [spec.name] = { key = "hp", asked = asked, values = { 3, odd.values[2], 0.125 } } }
+  t.eq(
+    board.blocks(other, tp { highpass }, written)[1].kind,
+    "keep",
+    "blocks: a value that Apply corrected is up to date"
+  )
+
+  -- An automated parameter moves by itself.
+  local swept = fake.applied(spec)
+  swept.values[2], swept.automated = 0.9, { [2] = true }
+  t.eq(
+    board.blocks(track(1, "Kick", { devices = { swept } }), tp { highpass })[1].kind,
+    "keep",
+    "blocks: an automated parameter does not count"
   )
 
   -- Without a plan the chain is shown as it is.
@@ -297,6 +284,7 @@ do
   t.eq(rows[1].role, "kick", "rows: the role comes from the plan")
   t.eq(rows[1].mine, 2, "rows: two devices of mine on the kick")
   t.eq(rows[1].pending, 2, "rows: both are still to be applied")
+  t.check(board.pending(rows), "rows: so there is something to apply")
   t.eq(rows[2].mine, 0, "rows: none on the snare")
   t.eq(rows[6].track, 5, "rows: a row knows its track index")
 
@@ -309,6 +297,14 @@ do
   t.eq(#rows, 6, "rows: without a plan every track still has a row")
   t.eq(shape(rows[1].blocks), "yours:Gate", "rows: with its present chain")
   t.eq(rows[1].pending, 0, "rows: and nothing to apply")
+  t.check(not board.pending(rows), "rows: on no track")
+
+  for i, track_plan in ipairs(plan.tracks) do
+    info.tracks[i].devices = fake.chain(track_plan)
+  end
+  t.check(not board.pending(board.rows(info, plan)), "rows: after an Apply nothing is pending")
+  table.remove(info.tracks[1].devices, 1)
+  t.check(board.pending(board.rows(info, plan)), "rows: a device that is gone is pending")
 end
 
 t.done()

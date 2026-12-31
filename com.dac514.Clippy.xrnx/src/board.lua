@@ -3,7 +3,8 @@
 
   The board has one row for each track. A row shows the track's chain of
   devices as blocks, in the order of the signal: the user's own devices, then
-  the devices that Clippy adds, keeps or removes, then the sends at the end.
+  the devices that Clippy adds, changes, keeps or removes, then the sends at
+  the end. A block is "keep" only when the song holds what the plan asks for.
   `src/ui/board.lua` draws the rows.
 ]]
 
@@ -13,7 +14,7 @@ local plan_lib = require "src.plan"
 local M = {}
 
 ---@class BoardBlock
----@field kind "yours"|"add"|"keep"|"remove"
+---@field kind "yours"|"add"|"change"|"keep"|"remove"
 ---@field key string? Clippy's device key ("hp", "eq", ...). It picks the block's picture.
 ---@field title string
 ---@field detail string What the device does. Empty for a block of one line.
@@ -30,7 +31,7 @@ local M = {}
 ---@field to string Where the track's signal goes.
 ---@field blocks BoardBlock[]
 ---@field mine integer Clippy's devices on the track after Apply.
----@field pending integer Blocks that Apply would add or remove.
+---@field pending integer Blocks that Apply would add, change or remove.
 
 ---@param n integer
 ---@param one string
@@ -108,19 +109,6 @@ function M.detail(spec)
   return "", ""
 end
 
----The device key for each name that Clippy gives its devices.
----@type table<string, string>
-local KEYS = {
-  ["DC filter"] = "dc",
-  ["High-pass"] = "hp",
-  EQ = "eq",
-  Compressor = "comp",
-  Mono = "mono",
-  Room = "room",
-  Trim = "trim",
-  Limiter = "max",
-}
-
 ---@param device SongDevice
 ---@return boolean
 local function is_send(device)
@@ -151,8 +139,9 @@ end
 ---they show the chain as it is now.
 ---@param track SongTrack
 ---@param track_plan TrackPlan?
+---@param written table<string, WrittenDevice>? What the last Apply put on the track, by device name.
 ---@return BoardBlock[]
-function M.blocks(track, track_plan)
+function M.blocks(track, track_plan, written)
   local specs = track_plan and devices.build(track_plan) or {}
   local wanted = {} ---@type table<string, boolean>
   for _, spec in ipairs(specs) do
@@ -187,8 +176,13 @@ function M.blocks(track, track_plan)
   if not track_plan then
     for _, device in ipairs(owned) do
       local title = device.display_name:sub(#devices.MARK + 1)
-      blocks[#blocks + 1] =
-        { kind = "keep", key = KEYS[title], title = title, detail = "", off = not device.active }
+      blocks[#blocks + 1] = {
+        kind = "keep",
+        key = devices.key_of(device.display_name),
+        title = title,
+        detail = "",
+        off = not device.active,
+      }
     end
     blocks[#blocks + 1] = yours(tail)
     return blocks
@@ -196,8 +190,12 @@ function M.blocks(track, track_plan)
   for _, spec in ipairs(specs) do
     local device = present[spec.name]
     local long, short = M.detail(spec)
+    local kind = "add"
+    if device then
+      kind = devices.same(spec, device, (written or {})[spec.name]) and "keep" or "change"
+    end
     blocks[#blocks + 1] = {
-      kind = device and "keep" or "add",
+      kind = kind,
       key = spec.key,
       title = spec.name:sub(#devices.MARK + 1),
       detail = long,
@@ -222,8 +220,9 @@ end
 ---@param info SongInfo
 ---@param plan Plan?
 ---@param role_of (fun(index: integer): string)? Default: the role in the plan.
+---@param written table<integer, table<string, WrittenDevice>>? What the last Apply put into the song, by track index and device name.
 ---@return BoardRow[]
-function M.rows(info, plan, role_of)
+function M.rows(info, plan, role_of, written)
   local ordered = {} ---@type SongTrack[]
   for _, wanted_type in ipairs { "tracks", "send", "master" } do
     for _, track in ipairs(info.tracks) do
@@ -250,21 +249,33 @@ function M.rows(info, plan, role_of)
       role = role_of and role_of(track.index) or (track_plan and track_plan.role) or "other",
       depth = track.depth,
       to = to,
-      blocks = M.blocks(track, track_plan),
+      blocks = M.blocks(track, track_plan, (written or {})[track.index]),
       mine = 0,
       pending = 0,
     }
     for _, block in ipairs(row.blocks) do
-      if block.kind == "add" or block.kind == "keep" then
+      if block.kind ~= "yours" and block.kind ~= "remove" then
         row.mine = row.mine + 1
       end
-      if block.kind == "add" or block.kind == "remove" then
+      if block.kind ~= "yours" and block.kind ~= "keep" then
         row.pending = row.pending + 1
       end
     end
     rows[#rows + 1] = row
   end
   return rows
+end
+
+---True when Apply would change the song.
+---@param rows BoardRow[]
+---@return boolean
+function M.pending(rows)
+  for _, row in ipairs(rows) do
+    if row.pending > 0 then
+      return true
+    end
+  end
+  return false
 end
 
 return M

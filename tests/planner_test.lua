@@ -5,6 +5,7 @@
 ]]
 
 local t = require "tests.helper"
+local fake = require "tests.fake"
 local rulebook = require "src.rules.mix"
 local master = require "src.rules.master"
 local roles = require "src.roles"
@@ -771,6 +772,121 @@ do
     loudness.evidence:find "reference" ~= nil,
     "match: the loudness target comes from the reference"
   )
+end
+
+-- Reading a device back -------------------------------------------------------
+
+do
+  ---@param move Move
+  ---@return DeviceSpec spec, table<integer, number> values
+  local function built(move)
+    local specs = devices.build {
+      track = 1,
+      name = "T",
+      type = "sequencer",
+      role = "other",
+      moves = { move },
+    }
+    t.eq(#specs, 1, "read: one move gives one device")
+    return specs[1], assert(fake.applied(specs[1]).values)
+  end
+  local cases = {
+    mv { id = "a", device = "filter", shape = "highpass", freq = 80 },
+    mv {
+      id = "b",
+      device = "compressor",
+      ratio = 4,
+      attack_ms = 30,
+      release_ms = 150,
+      threshold_db = -18,
+      makeup_db = 2.25,
+    },
+    mv { id = "c", device = "reverb", room = 0.15, wet_db = -18 },
+    mv { id = "d", device = "gainer", gain_db = -4 },
+    mv { id = "e", device = "maximizer", boost_db = 3.2, ceiling_db = -1 },
+    mv { id = "f", device = "stereo" },
+    mv { id = "g", device = "dc" },
+  }
+  for _, move in ipairs(cases) do
+    local spec, values = built(move)
+    t.eq(devices.MOVE_DEVICE[spec.key], move.device, "read: the key names the kind of move")
+    t.eq(devices.key_of(spec.name), spec.key, "read: the name gives the key")
+    local fields = devices.read(spec.key, values)
+    for field, value in pairs(fields) do
+      if type(value) == "number" then
+        near(value, move[field], 0.01, "read: " .. move.device .. " " .. field)
+      else
+        t.eq(value, move[field], "read: " .. move.device .. " " .. field)
+      end
+    end
+  end
+  local spec, values = built(cases[1])
+  values[1] = 0
+  t.eq(devices.read(spec.key, values).shape, "other", "read: a high-pass that became a low-pass")
+
+  local bell = mv { id = "h", device = "eq", shape = "bell", freq = 323, gain = -6, q = 3 }
+  _, values = built(bell)
+  local band = devices.read_band(values, 2)
+  t.eq(band.shape, "bell", "read: a bell")
+  near(band.freq, 323, 0.01, "read: its frequency")
+  near(band.gain, -6, 0.01, "read: its gain")
+  near(band.q, 3, 0.01, "read: its Q")
+  t.eq(devices.read_band(values, 1).shape, "low_shelf", "read: band 1 is a low shelf")
+  t.eq(devices.read_band(values, 10).shape, "high_shelf", "read: band 10 is a high shelf")
+end
+
+do -- Bands stay where they are.
+  local function gains(moves)
+    local spec = devices.build({
+      track = 1,
+      name = "T",
+      type = "sequencer",
+      role = "other",
+      moves = moves,
+    })[1]
+    local out = {}
+    for _, param in ipairs(spec.params) do
+      if param.index <= 10 then
+        out[#out + 1] = ("%g"):format(param.value)
+      end
+    end
+    return table.concat(out, " ")
+  end
+  local function bell(freq, gain, band)
+    return mv {
+      id = "b" .. freq,
+      device = "eq",
+      shape = "bell",
+      freq = freq,
+      gain = gain,
+      q = 1,
+      band = band,
+    }
+  end
+  t.eq(
+    gains { bell(900, 3), bell(200, -2) },
+    "0 -2 3 0 0 0 0 0 0 0",
+    "bands: in order of frequency"
+  )
+  t.eq(
+    gains { bell(900, 3, 2), bell(200, -2) },
+    "0 3 -2 0 0 0 0 0 0 0",
+    "bands: a move in the song keeps its band"
+  )
+  t.eq(
+    gains { bell(900, 3, 4), bell(200, -2, 4), bell(100, 1) },
+    "0 1 3 -2 0 0 0 0 0 0",
+    "bands: a band holds one move, and the other takes a free one"
+  )
+end
+
+do -- Which devices are Clippy's.
+  t.check(devices.is_owned "Clippy EQ", "owned: a name that Clippy gives")
+  t.check(not devices.is_owned "Clippy EQ (2)", "owned: a copy is the user's")
+  t.check(not devices.is_owned "Clippy", "owned: the mark alone is not enough")
+  local owned = devices.owned_in { "EQ 10", "Clippy EQ", "Clippy EQ", "Clippy Trim" }
+  t.check(not owned[1] and owned[2] and owned[4], "owned: Clippy's devices in a chain")
+  t.check(not owned[3], "owned: the second device with the same name is a copy")
 end
 
 t.done()

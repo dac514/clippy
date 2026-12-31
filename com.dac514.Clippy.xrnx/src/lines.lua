@@ -160,7 +160,7 @@ end
 ---@return Mood, string
 function M.applied(report)
   local parts = {}
-  local devices = report.inserted + report.updated
+  local devices = report.devices
   if devices == 0 and report.removed > 0 then
     parts[#parts + 1] = ("Done. I removed %s."):format(count(report.removed, "device", "devices"))
   else

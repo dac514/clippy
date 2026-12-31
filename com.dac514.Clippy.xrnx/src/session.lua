@@ -6,6 +6,7 @@
 ]]
 
 local apply = require "src.apply"
+local board = require "src.board"
 local flow = require "src.flow"
 local rulebook = require "src.rules.mix"
 local lines = require "src.lines"
@@ -39,7 +40,7 @@ local M = {}
 ---@field selected integer Track index.
 ---@field busy "listening"|"checking"|nil
 ---@field progress { done: integer, total: integer, track: integer? }? While busy: the render that runs.
----@field applied_signature string? `plan.signature` of the plan that is in the song.
+---@field written table<integer, table<string, WrittenDevice>> What the last Apply put into the song, by track index and device name.
 ---@field mood Mood
 ---@field speech string
 local S = {
@@ -48,6 +49,7 @@ local S = {
   comparisons = {},
   switches = {},
   complaints = {},
+  written = {},
   boldness = "normal",
   target = "streaming",
   range = "busy",
@@ -216,7 +218,7 @@ function M.refresh(forget)
     S.measurements, S.after, S.comparisons = nil, nil, {}
     S.listened = nil
     S.correction, S.passes = 0, 0
-    S.applied_signature = nil
+    S.written = {}
     S.reference, S.reference_name = nil, nil
     if forget then
       apply.reset()
@@ -472,14 +474,17 @@ function M.apply()
     return nil
   end
   local moves = plan_lib.count(S.plan)
-  local owned = apply.count(song())
+  local owned, bypassed = apply.count(song())
   if moves == 0 and owned == 0 then
     say(lines.nothing_to_apply())
     changed()
     return nil
   end
-  local report = apply.apply(song(), S.plan)
-  S.applied_signature = plan_lib.signature(S.plan)
+  if owned > 0 and bypassed == owned then
+    apply.set_bypass(song(), false) -- the comparison by ear is over
+  end
+  local report
+  report, S.written = apply.apply(song(), S.plan, S.written)
   S.after, S.comparisons = nil, {}
   S.info = song_reader.read(song(), S.info)
   say(lines.applied(report))
@@ -560,12 +565,13 @@ function M.check()
         and S.passes < M.MAX_PASSES
       local stuck = false
       if adjusting then
+        local before = plan_lib.signature(S.plan)
         S.passes = S.passes + 1
         S.correction = S.correction + error_db
         replan()
         -- The limiter and the trim have limits. When the new plan asks for
         -- the same devices as the last one, another pass would change nothing.
-        if plan_lib.signature(S.plan) == S.applied_signature then
+        if plan_lib.signature(S.plan) == before then
           adjusting, stuck = false, true
         end
       end
@@ -581,8 +587,9 @@ function M.check()
       })
       changed()
       if adjusting then
-        apply.apply(song(), S.plan)
-        S.applied_signature = plan_lib.signature(S.plan)
+        local _
+        _, S.written = apply.apply(song(), S.plan, S.written)
+        S.info = song_reader.read(song(), S.info)
         -- The correction is one logical step with the Apply before it.
         table.remove(apply.history)
         M.check()
@@ -605,7 +612,7 @@ function M.take_back()
   local done, reason = apply.take_back(song())
   if done then
     S.after, S.comparisons = nil, {}
-    S.applied_signature = nil
+    S.written = {}
     S.info = song_reader.read(song(), S.info)
     say(lines.taken_back())
   else
@@ -621,7 +628,7 @@ function M.remove_all()
   end
   local removed = apply.remove_all(song())
   S.after, S.comparisons = nil, {}
-  S.applied_signature = nil
+  S.written = {}
   S.info = song_reader.read(song(), S.info)
   say(lines.removed(removed))
   changed()
@@ -644,38 +651,36 @@ function M.toggle_bypass()
   changed()
 end
 
----What the header and the buttons of the dialog depend on (src/flow.lua).
+---What the header and the buttons of the dialog depend on (src/flow.lua), and
+---the rows of the plan (src/board.lua).
 ---@return FlowState
+---@return BoardRow[] rows
 function M.flow()
   local count, bypassed = 0, 0
   if renoise.song() then
     count, bypassed = apply.count(song())
   end
-  local moves = S.plan and plan_lib.count(S.plan) or 0
-  local signature = S.plan and plan_lib.signature(S.plan) or ""
-  local pending
-  if S.applied_signature then
-    pending = signature ~= S.applied_signature
-  else
-    -- Nothing was applied in this session. Devices from an earlier session
-    -- are brought up to date by the next Apply.
-    pending = moves > 0 or count > 0
+  local listened = S.measurements ~= nil
+  local rows = {} ---@type BoardRow[]
+  if S.info then
+    rows = board.rows(S.info, listened and S.plan or nil, M.role, S.written)
   end
   return {
     busy = S.busy,
-    listened = S.measurements ~= nil,
-    moves = moves,
+    listened = listened,
+    moves = S.plan and plan_lib.count(S.plan) or 0,
     in_song = count,
-    pending = pending,
+    pending = board.pending(rows),
     checked = S.after ~= nil,
     history = #apply.history,
     bypassed = count > 0 and bypassed == count,
-  }
+  },
+    rows
 end
 
 ---@return Stage
 function M.stage()
-  return flow.stage(M.flow())
+  return flow.stage((M.flow()))
 end
 
 ---Use a WAV file as the reference track.

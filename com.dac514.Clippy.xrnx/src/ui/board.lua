@@ -50,6 +50,15 @@ local COLOR = {
     detail = { 216, 156, 98 },
     picture = { 255, 176, 96, 255 },
   },
+  -- In the song, but not with the settings of the plan. The dashed edge is the
+  -- same as for a new device: dashed means "not in your song yet".
+  change = {
+    fill = { 104, 70, 40, 255 },
+    edge = { 236, 150, 60, 255 },
+    title = { 255, 206, 150 },
+    detail = { 230, 174, 118 },
+    picture = { 255, 184, 108, 255 },
+  },
   keep = {
     fill = { 226, 140, 52, 255 },
     title = { 36, 22, 8 },

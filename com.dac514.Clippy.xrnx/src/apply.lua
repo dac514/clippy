@@ -1,9 +1,13 @@
 --[[
   Puts a plan into the song, and takes it back.
 
-  The ownership rule: Clippy inserts and edits only its own devices, which
-  carry `devices.MARK` at the start of their display name. It never changes or
-  deletes any other device. A second Apply updates its devices in place.
+  The ownership rule: Clippy inserts and edits only its own devices, which have
+  one of the names in `devices.KEYS` after `devices.MARK`. It never changes or
+  deletes any other device.
+
+  A second Apply writes only what differs from the plan. A device that is up to
+  date is not touched, and neither is an automated parameter, a parameter that
+  the plan does not mention, or the on/off switch of a device.
 
   Before every Apply the state of Clippy's devices is recorded. "Take it
   back" restores that record. It does not depend on Renoise's undo history,
@@ -35,15 +39,19 @@ function M.reset()
   M.history = {}
 end
 
----Index of the first of Clippy's devices on a track, and all of them.
+---Clippy's devices on a track, in chain order.
 ---@param track renoise.Track
----@return { index: integer, device: renoise.AudioDevice }[]
+---@return { index: integer, name: string, device: renoise.AudioDevice }[]
 function M.owned(track)
+  local chain, names = track.devices, { "" }
+  for index = 2, #chain do
+    names[index] = chain[index].display_name
+  end
+  local mine = devices.owned_in(names)
   local out = {}
-  for index = 2, #track.devices do
-    local device = track.devices[index]
-    if devices.is_owned(device.display_name) then
-      out[#out + 1] = { index = index, device = device }
+  for index = 2, #chain do
+    if mine[index] then
+      out[#out + 1] = { index = index, name = names[index], device = chain[index] }
     end
   end
   return out
@@ -76,7 +84,7 @@ local function record_track(track)
     records[#records + 1] = {
       index = entry.index,
       path = device.device_path,
-      name = device.display_name,
+      name = entry.name,
       data = device.active_preset_data,
       active = device.is_active,
     }
@@ -86,10 +94,9 @@ end
 
 ---@param track renoise.Track
 local function remove_owned(track)
-  for index = #track.devices, 2, -1 do
-    if devices.is_owned(track.devices[index].display_name) then
-      track:delete_device_at(index)
-    end
+  local owned = M.owned(track)
+  for i = #owned, 1, -1 do
+    track:delete_device_at(owned[i].index)
   end
 end
 
@@ -126,10 +133,26 @@ local function set_parameter(device, spec)
   return true
 end
 
+---@param device renoise.AudioDevice
+---@param spec DeviceSpec
+---@return WrittenDevice
+local function describe(device, spec)
+  ---@type WrittenDevice
+  local written = { key = spec.key, asked = {}, values = {} }
+  for _, param in ipairs(spec.params) do
+    written.asked[param.index] = param.value
+  end
+  for index, parameter in ipairs(device.parameters) do
+    written.values[index] = parameter.value
+  end
+  return written
+end
+
 ---@class ApplyReport
 ---@field inserted integer
----@field updated integer
+---@field updated integer Devices that were in the song and got other values.
 ---@field removed integer
+---@field devices integer Clippy's devices that are in the song now.
 ---@field tracks integer Tracks that now hold devices of Clippy.
 ---@field dropped integer Moves that did not fit into an EQ.
 ---@field corrected integer Parameters whose curve differed from the expected one.
@@ -137,18 +160,32 @@ end
 ---Apply a plan to the song.
 ---@param song renoise.Song
 ---@param plan Plan
+---@param written table<integer, table<string, WrittenDevice>>? What the last Apply put into the song.
 ---@return ApplyReport
-function M.apply(song, plan)
+---@return table<integer, table<string, WrittenDevice>> written What the song holds of Clippy now, by track index and device name.
+function M.apply(song, plan, written)
   song:describe_undo "Clippy: Apply"
   ---@type ApplyRecord
   local record = { tracks = {}, track_count = #song.tracks }
   ---@type ApplyReport
-  local report = { inserted = 0, updated = 0, removed = 0, tracks = 0, dropped = 0, corrected = 0 }
+  local report = {
+    inserted = 0,
+    updated = 0,
+    removed = 0,
+    devices = 0,
+    tracks = 0,
+    dropped = 0,
+    corrected = 0,
+  }
+  local now = {} ---@type table<integer, table<string, WrittenDevice>>
 
   for _, track_plan in ipairs(plan.tracks) do
     local track = song.tracks[track_plan.track]
     if track then
       record.tracks[track_plan.track] = record_track(track)
+      local before = (written or {})[track_plan.track] or {}
+      local after = {} ---@type table<string, WrittenDevice>
+      now[track_plan.track] = after
       local specs, dropped = devices.build(track_plan)
       report.dropped = report.dropped + #dropped
 
@@ -156,10 +193,10 @@ function M.apply(song, plan)
       for _, spec in ipairs(specs) do
         wanted[spec.name] = true
       end
-      for index = #track.devices, 2, -1 do
-        local name = track.devices[index].display_name
-        if devices.is_owned(name) and not wanted[name] then
-          track:delete_device_at(index)
+      local owned = M.owned(track)
+      for i = #owned, 1, -1 do
+        if not wanted[owned[i].name] then
+          track:delete_device_at(owned[i].index)
           report.removed = report.removed + 1
         end
       end
@@ -167,21 +204,21 @@ function M.apply(song, plan)
       local previous ---@type integer?
       for _, spec in ipairs(specs) do
         local device, at
-        for index = 2, #track.devices do
-          if track.devices[index].display_name == spec.name then
-            device, at = track.devices[index], index
+        owned = M.owned(track)
+        for _, entry in ipairs(owned) do
+          if entry.name == spec.name then
+            device, at = entry.device, entry.index
             break
           end
         end
         if device and device.device_path ~= spec.path then
           track:delete_device_at(at)
           device = nil
+          owned = M.owned(track)
         end
-        if device then
-          report.updated = report.updated + 1
-        else
+        local is_new = device == nil
+        if not device then
           at = previous and (previous + 1) or base_position(track)
-          local owned = M.owned(track)
           if not previous and #owned > 0 then
             at = owned[1].index -- before the devices that come later in the chain
           end
@@ -189,12 +226,36 @@ function M.apply(song, plan)
           device.display_name = spec.name
           report.inserted = report.inserted + 1
         end
-        device.is_active = true
-        for _, parameter in ipairs(spec.params) do
-          if set_parameter(device, parameter) then
-            report.corrected = report.corrected + 1
+        local wrote = false
+        local known = before[spec.name]
+        for _, param in ipairs(spec.params) do
+          local parameter = device:parameter(param.index)
+          local current = parameter.value
+          -- A device may show another value than the one that was asked for. As
+          -- long as the plan asks for the same, it is up to date.
+          local up_to_date = not is_new
+            and (
+              parameter.is_automated
+              or devices.near(current, param.value)
+              or (
+                known ~= nil
+                and known.asked[param.index] ~= nil
+                and devices.near(known.asked[param.index], param.value)
+                and devices.near(current, known.values[param.index])
+              )
+            )
+          if not up_to_date then
+            wrote = true
+            if set_parameter(device, param) then
+              report.corrected = report.corrected + 1
+            end
           end
         end
+        if wrote and not is_new then
+          report.updated = report.updated + 1
+        end
+        report.devices = report.devices + 1
+        after[spec.name] = describe(device, spec)
         previous = at
       end
       if #specs > 0 then
@@ -207,7 +268,7 @@ function M.apply(song, plan)
   while #M.history > M.MAX_HISTORY do
     table.remove(M.history, 1)
   end
-  return report
+  return report, now
 end
 
 ---Undo the last Apply: put Clippy's devices back as they were before it.

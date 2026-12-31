@@ -222,8 +222,15 @@ do
   t.check(text:find "cannot get closer" ~= nil, "checked: says when the limiter is at its limit")
   t.check(text:find "The target is %-14.0 LUFS" ~= nil, "checked: and still names the target")
 
-  mood, text =
-    lines.applied { inserted = 2, updated = 1, removed = 0, tracks = 2, dropped = 1, corrected = 0 }
+  mood, text = lines.applied {
+    inserted = 2,
+    updated = 1,
+    removed = 0,
+    devices = 3,
+    tracks = 2,
+    dropped = 1,
+    corrected = 0,
+  }
   t.eq(mood, "happy", "applied: happy")
   t.check(
     text:find "3 devices of mine are on 2 tracks" ~= nil,

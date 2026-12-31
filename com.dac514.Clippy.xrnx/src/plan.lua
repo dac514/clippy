@@ -18,6 +18,8 @@ local M = {}
 ---@field path string
 ---@field owned boolean Inserted by Clippy.
 ---@field active boolean
+---@field values table<integer, number>? One of Clippy's devices: the value of each parameter.
+---@field automated table<integer, boolean>? One of Clippy's devices: the parameters that are automated.
 
 ---@class SongTrack
 ---@field index integer
@@ -41,6 +43,7 @@ local M = {}
 ---@field on boolean
 ---@field disabled string? When set, the move cannot be switched on. The text says why.
 ---@field wish boolean? True for a taste move. The dialog lists it under Wishes.
+---@field hand boolean? The user set the values of this move in Renoise.
 ---@field label string
 ---@field rule string Where the rule comes from, for example "Kick drum / Mud".
 ---@field reason string The advice, as a sentence.
@@ -51,6 +54,8 @@ local M = {}
 ---@field gain number? dB
 ---@field max_cut number? For a measured cut: the deepest it may get, at any strength.
 ---@field q number?
+---@field octaves number? eq: the exact bandwidth, when it was read from the device. It wins over `q`.
+---@field band integer? eq: the band that holds the move in the song.
 ---@field ratio number?
 ---@field attack_ms number?
 ---@field release_ms number?

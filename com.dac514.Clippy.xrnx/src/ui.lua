@@ -15,7 +15,6 @@
   `just views` and `dev.set`.
 ]]
 
-local board_lib = require "src.board"
 local board_view = require "src.ui.board"
 local curve_view = require "src.ui.curve"
 local flow = require "src.flow"
@@ -79,17 +78,6 @@ end
 
 -- Marks a choice of a popup that is on. Choosing it again takes it out.
 local TICK = "✓ "
-
----What the line above the plan says in each stage.
----@type table<Stage, string>
-local PLAN_HINTS = {
-  start = "These are your tracks and their devices. I add nothing before I have listened.",
-  listening = "I am listening to the track that is lit.",
-  plan = "Grey blocks are your devices. Orange blocks are what I would add. Click a track to see why.",
-  applied = "Orange blocks are my devices in your song. Click a track to see what they do.",
-  checking = "I am listening to the track that is lit.",
-  checked = "Orange blocks are my devices in your song. Click a track to see what changed.",
-}
 
 -- A text view grows with its text and would widen the whole dialog, so long
 -- texts are cut. The full text is in the tooltip.
@@ -466,7 +454,7 @@ function M.build(app)
       return
     end
     updating = true
-    local state = session.flow() ---@type FlowState
+    local state, rows = session.flow() ---@type FlowState, BoardRow[]
     local stage = flow.stage(state)
     local busy = state.busy ~= nil
     local listened = state.listened
@@ -522,12 +510,12 @@ function M.build(app)
     views.said.text = (#said > 0) and fit("You said: " .. table.concat(said, ", ") .. ".", 64) or ""
 
     -- The plan.
-    views.plan_hint.text = PLAN_HINTS[stage]
+    views.plan_hint.text = flow.hint(state)
     local guessed = {} ---@type table<integer, string>
     for _, track in ipairs(info.tracks) do
       guessed[track.index] = session.guessed(track.index)
     end
-    board.set(board_lib.rows(info, listened and plan or nil, session.role), {
+    board.set(rows, {
       selected = S.selected,
       busy_track = S.progress and S.progress.track or nil,
       guessed = guessed,
