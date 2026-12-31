@@ -8,7 +8,9 @@
   every update. A text view takes the width of its text, which is how the
   blocks get their size.
 
-  A click on a row selects its track. The wheel scrolls when the song has more
+  A click on a row selects its track. The S at the end of a row solos it. To
+  keep the picture calm, the S only shows on the row under the mouse, on the
+  selected row and on soloed tracks. The wheel scrolls when the song has more
   tracks than the board has rows.
 ]]
 
@@ -23,7 +25,10 @@ M.MAX_ROWS = 10
 M.MAX_BLOCKS = 9
 
 local LABEL_WIDTH = 178
-local TO_WIDTH = 78
+local TO_WIDTH = 98
+local TO_TEXT = 54
+local SOLO = 16 -- the size of the S
+local SOLO_ZONE = 26 -- the part at the end of a row where a click means solo
 local GAP = 12
 local PICTURE = 26
 local PAD = 6
@@ -35,6 +40,7 @@ local COLOR = {
   selected = { 255, 255, 255, 24 },
   hover = { 255, 255, 255, 10 },
   busy = { 96, 164, 236 },
+  solo = { fill = { 96, 164, 236, 255 }, edge = { 132, 140, 158, 255 }, text = { 16, 28, 44 } },
   wire = { 255, 255, 255, 50 },
   tree = { 255, 255, 255, 38 },
   accent = { 236, 150, 60, 255 },
@@ -100,6 +106,7 @@ local COLOR = {
 ---@field rows integer Visible rows.
 ---@field scrollbar boolean True when the song has more tracks than `rows`.
 ---@field on_select fun(track: integer)
+---@field on_solo fun(track: integer)
 ---@field guard fun(fn: function): function
 
 ---@param ctx renoise.Views.Canvas.Context
@@ -334,6 +341,7 @@ function M.new(vb, id, opts)
       role = new_text(("%s_%d_role"):format(id, slot)),
       to = new_text(("%s_%d_to"):format(id, slot)),
       more = new_text(("%s_%d_more"):format(id, slot)),
+      solo = new_text(("%s_%d_solo"):format(id, slot), "bold"),
       blocks = {},
     }
     for b = 1, M.MAX_BLOCKS do
@@ -343,6 +351,32 @@ function M.new(vb, id, opts)
       }
     end
     labels[slot] = set
+  end
+
+  ---True when a row shows its S.
+  ---@param slot integer
+  ---@return boolean
+  local function has_solo(slot)
+    local row = rows[offset + slot]
+    return row ~= nil
+      and row.type ~= "master"
+      and state.busy_track == nil
+      and (row.soloed or slot == hover or row.track == state.selected)
+  end
+  local solo_left = width - SOLO - 6
+  ---Show or hide the letter of the S. The box around it is drawn in `render`.
+  local function label_solo()
+    for slot = 1, visible do
+      local label = labels[slot].solo
+      if has_solo(slot) then
+        local w = measure(label, "S")
+        local x = solo_left + (SOLO - w) / 2
+        local color = rows[offset + slot].soloed and COLOR.solo.text or COLOR.dim
+        place(label, x, (slot - 1) * M.ROW_HEIGHT + 8, color)
+      else
+        hide(label)
+      end
+    end
   end
 
   ---Give every visible row its labels and every block its place.
@@ -380,7 +414,7 @@ function M.new(vb, id, opts)
             hide(set.role)
           end
         end
-        fit(set.to, row.to, TO_WIDTH - 24)
+        fit(set.to, row.to, TO_TEXT)
         place(set.to, chain_right + 16, top + 8, COLOR.dim)
 
         -- The blocks. When they do not fit, their second line gets short, then
@@ -478,6 +512,7 @@ function M.new(vb, id, opts)
         shown[slot] = { row = row, blocks = placed, starts = starts }
       end
     end
+    label_solo()
   end
 
   ---@param ctx renoise.Views.Canvas.Context
@@ -551,6 +586,18 @@ function M.new(vb, id, opts)
         ctx:arc(chain_left, middle, 2.5, 0, math.pi * 2, false)
         ctx:fill()
 
+        if has_solo(slot) then
+          rounded(ctx, solo_left + 0.5, middle - SOLO / 2 - 0.5, SOLO, SOLO, 3)
+          if row.soloed then
+            ctx.fill_color = COLOR.solo.fill
+            ctx:fill()
+          else
+            ctx.stroke_color = COLOR.solo.edge
+            ctx.line_width = 1
+            ctx:stroke()
+          end
+        end
+
         for _, item in ipairs(entry.blocks) do
           local block = item.block
           local colors = colors_of(block)
@@ -623,20 +670,31 @@ function M.new(vb, id, opts)
     mouse_events = { "down", "move", "exit", "wheel" },
     mouse_handler = opts.guard(function(event)
       local slot = math.floor(event.position.y / M.ROW_HEIGHT) + 1
+      local on_solo = event.position.x >= width - SOLO_ZONE and has_solo(slot)
       if event.type == "exit" then
         if hover then
           hover = nil
+          label_solo()
           self.canvas:update()
         end
       elseif event.type == "move" then
         if hover ~= slot then
           hover = slot
+          label_solo()
           self.canvas:update()
+        end
+        local tip = on_solo and "Solo: hear only this track." or ""
+        if self.canvas.tooltip ~= tip then
+          self.canvas.tooltip = tip
         end
       elseif event.type == "down" then
         local row = rows[offset + slot]
         if row and event.button == "left" then
-          opts.on_select(row.track)
+          if on_solo then
+            opts.on_solo(row.track)
+          else
+            opts.on_select(row.track)
+          end
         end
       elseif event.type == "wheel" then
         if event.direction == "up" then

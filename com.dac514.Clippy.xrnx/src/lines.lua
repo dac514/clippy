@@ -181,7 +181,7 @@ function M.noticed(kind, device, track)
   return "idle",
     (
       "I see that you changed my %s on %s. Your settings are part of the plan now, and I keep them. "
-      .. "Reset, next to a change, brings back what I proposed."
+      .. "The round arrow next to a change brings back what I proposed."
     ):format(device, track)
 end
 
@@ -292,9 +292,15 @@ function M.problem(reason)
 end
 
 ---@param bypassed boolean
+---@param track string? The track, when it is not about the whole mix.
 ---@return Mood, string
-function M.bypass(bypassed)
-  if bypassed then
+function M.bypass(bypassed, track)
+  if track then
+    if bypassed then
+      return "idle", ("My devices on %s are off. This is the track without me."):format(track)
+    end
+    return "happy", ("My devices on %s are on again."):format(track)
+  elseif bypassed then
     return "idle", "My devices are off. This is your mix without me."
   end
   return "happy", "My devices are on again."

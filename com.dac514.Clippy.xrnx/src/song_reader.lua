@@ -4,6 +4,7 @@
 ]]
 
 local devices = require "src.devices"
+local solo = require "src.solo"
 
 local M = {}
 
@@ -128,6 +129,7 @@ function M.read(song, previous)
       instruments = {},
       samples = {},
       has_reverb = false,
+      soloed = track.type ~= renoise.Track.TRACK_TYPE_MASTER and track.solo_state or false,
       devices = {},
     }
     local chain, names = track.devices, {}
@@ -169,6 +171,10 @@ function M.read(song, previous)
       end
     end
     info.tracks[index] = entry
+  end
+  local chosen = solo.chosen(info.tracks, solo.last(song))
+  for index, track in ipairs(info.tracks) do
+    track.soloed = chosen[index] == true
   end
   return info
 end

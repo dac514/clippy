@@ -38,7 +38,10 @@ local SIDE_WIDTH = WIDTH - curve_view.WIDTH - GAP
 -- main one is this much wider than the others.
 local MAIN_WEIGHT = 1.5
 local BUTTON_GAP = 4
-local RESET_WIDTH = 44
+local RESET_WIDTH = 18
+local ROLE_WIDTH = 170
+local COMPARE_WIDTH = 146
+local CHAR_WIDTH = 6.4 -- of the normal font, on average and rounded up
 
 local COLOR_DEFAULT = { 0, 0, 0 }
 local COLOR_MAIN = { 214, 128, 48 }
@@ -150,18 +153,26 @@ function M.build(app)
   local face = mascot_view.new(vb, "mascot")
   local curve = curve_view.new(vb, "curve")
   local track_count = S.info and #S.info.tracks or board_view.MIN_ROWS
+  ---The track is also selected in Renoise, so that its devices show there.
+  ---@param track integer
+  local function select_in_renoise(track)
+    local song = renoise.song()
+    if song and track <= #song.tracks and song.selected_track_index ~= track then
+      song.selected_track_index = track
+    end
+  end
   local board = board_view.new(vb, "board", {
     width = WIDTH,
     rows = math.max(board_view.MIN_ROWS, math.min(board_view.MAX_ROWS, track_count)),
     scrollbar = track_count > board_view.MAX_ROWS,
     guard = app.guard,
     on_select = function(track)
-      -- The track is also selected in Renoise, so that its devices show there.
-      local song = renoise.song()
-      if song and track <= #song.tracks and song.selected_track_index ~= track then
-        song.selected_track_index = track
-      end
+      select_in_renoise(track)
       session.select(track)
+    end,
+    on_solo = function(track)
+      select_in_renoise(track)
+      session.toggle_solo(track)
     end,
   })
 
@@ -264,9 +275,10 @@ function M.build(app)
         width = SIDE_WIDTH - row_height - 22,
         height = row_height,
       },
-      vb:button {
+      vb:bitmap {
         id = "move_" .. row .. "_reset",
-        text = "Reset",
+        bitmap = "Icons/ClippyUndo.png",
+        mode = "body_color",
         width = RESET_WIDTH,
         height = row_height,
         visible = false,
@@ -402,6 +414,49 @@ function M.build(app)
     },
   }
 
+  -- What the selected track is, and the comparison for this track. A stack holds
+  -- the button at the right edge, whatever the length of the texts.
+  local title_row = vb:stack {
+    autosize = false,
+    width = WIDTH,
+    height = 22,
+    views = {
+      vb:row {
+        spacing = 8,
+        vb:text { id = "title", text = "", font = "big" },
+        vb:text { id = "is_a", text = "is a" },
+        vb:popup {
+          id = "role",
+          width = ROLE_WIDTH,
+          items = { "-" },
+          value = 1,
+          tooltip = "What this track is. My rules depend on it.\n"
+            .. "The first entry is my own choice. Pick it to undo yours.",
+          notifier = act(function(value)
+            if value == 1 and #role_choices > 1 then
+              session.reset_role(S.selected)
+              update()
+            elseif role_choices[value - 1] then
+              session.set_role(S.selected, role_choices[value - 1])
+            end
+          end),
+        },
+        vb:text { id = "role_why", text = "", style = "disabled" },
+      },
+      vb:button {
+        id = "track_bypass",
+        text = "",
+        width = COMPARE_WIDTH,
+        height = 20,
+        origin = { x = WIDTH - COMPARE_WIDTH, y = 0 },
+        visible = false,
+        notifier = act(function()
+          session.toggle_bypass(S.selected)
+        end),
+      },
+    },
+  }
+
   local root = vb:column {
     id = "root",
     margin = renoise.ViewBuilder.DEFAULT_DIALOG_MARGIN,
@@ -414,28 +469,7 @@ function M.build(app)
       vb:text { id = "plan_hint", text = "", style = "disabled" },
     },
     board.view,
-    vb:row {
-      spacing = 8,
-      vb:text { id = "title", text = "", font = "big" },
-      vb:text { id = "is_a", text = "is a" },
-      vb:popup {
-        id = "role",
-        width = 170,
-        items = { "-" },
-        value = 1,
-        tooltip = "What this track is. My rules depend on it.\n"
-          .. "The first entry is my own choice. Pick it to undo yours.",
-        notifier = act(function(value)
-          if value == 1 and #role_choices > 1 then
-            session.reset_role(S.selected)
-            update()
-          elseif role_choices[value - 1] then
-            session.set_role(S.selected, role_choices[value - 1])
-          end
-        end),
-      },
-      vb:text { id = "role_why", text = "", style = "disabled" },
-    },
+    title_row,
     vb:row { spacing = GAP, curve.view, side },
     vb:multiline_text {
       id = "reasons",
@@ -566,7 +600,25 @@ function M.build(app)
       elseif session.guessed(track.index) then
         why = ('My guess is "%s". %s'):format(planner.role_label(session.guessed(track.index)), why)
       end
-      views.role_why.text = fit(why, 70)
+      -- With and without Clippy, for this track only.
+      local mine, off = 0, 0
+      for _, device in ipairs(track.devices) do
+        if device.owned then
+          mine = mine + 1
+          off = off + (device.active and 0 or 1)
+        end
+      end
+      views.track_bypass.visible = mine > 0
+      views.track_bypass.active = not busy
+      views.track_bypass.text = (mine == off) and "Hear it with Clippy" or "Hear it without Clippy"
+      views.track_bypass.tooltip = "Switch my devices on this track off and on, to compare by ear.\n"
+        .. "The button at the top does the same for the whole song."
+      local room = WIDTH - ROLE_WIDTH - views.title.width - views.is_a.width - 4 * 8
+      if mine > 0 then
+        room = room - COMPARE_WIDTH
+      end
+      views.role_why.width = 4 -- it only grows, too
+      views.role_why.text = fit(why, math.max(8, math.floor(room / CHAR_WIDTH)))
       views.role_why.tooltip = why
 
       local before = S.measurements and S.measurements[track.index]
@@ -626,7 +678,7 @@ function M.build(app)
           box.value = move.on
           box.active = not move.disabled and not busy
           local what = ("%s: %s"):format(move.label, plan_lib.brief(move))
-          text.text = fit(what, touched and 35 or 44)
+          text.text = fit(what, touched and 40 or 44)
           text.style = move.on and "normal" or "disabled"
           text.tooltip =
             table.concat({ plan_lib.describe(move), move.reason, move.rule, move.note }, "\n")

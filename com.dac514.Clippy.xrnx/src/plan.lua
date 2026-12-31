@@ -30,6 +30,7 @@ local M = {}
 ---@field instruments string[] Names of the instruments that the track plays.
 ---@field samples string[] Names of their samples.
 ---@field has_reverb boolean
+---@field soloed boolean? The user soloed this track (src/solo.lua).
 ---@field devices SongDevice[]
 
 ---@class SongInfo

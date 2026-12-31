@@ -244,6 +244,19 @@ local on_track_selected = App.guard(function()
   end
 end)
 
+---Escape closes the dialog. Every other key goes on to Renoise, so that Space
+---starts and stops the song while Clippy has the focus.
+---@param dialog renoise.Dialog
+---@param key KeyEvent
+---@return KeyEvent?
+local function on_key(dialog, key)
+  if key.name == "esc" then
+    dialog:close()
+    return nil
+  end
+  return key
+end
+
 ---Show the main dialog, creating it if needed.
 function App.show_dialog()
   local existing = App.dialogs.main
@@ -272,7 +285,7 @@ function App.show_dialog()
   reg.notifier(song.selected_track_index_observable, on_track_selected)
   local ui = require "src.ui"
   local vb, root = ui.build(App)
-  local dialog = renoise.app():show_custom_dialog(App.name, root)
+  local dialog = renoise.app():show_custom_dialog(App.name, root, App.guard(on_key))
   App.register_dialog("main", dialog, vb, root)
 end
 

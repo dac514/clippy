@@ -18,6 +18,7 @@ local notes_lib = require "src.notes"
 local plan_lib = require "src.plan"
 local planner = require "src.planner"
 local roles_lib = require "src.roles"
+local solo = require "src.solo"
 local song_reader = require "src.song_reader"
 
 local M = {}
@@ -45,6 +46,7 @@ local M = {}
 ---@field progress { done: integer, total: integer, track: integer? }? While busy: the render that runs.
 ---@field written Written What the last Apply put into the song.
 ---@field edits HandEdits What the user changed about Clippy's devices in Renoise.
+---@field silenced Silenced The devices that a comparison by ear switched off.
 ---@field noticed table<string, boolean> The devices whose change Clippy has spoken about.
 ---@field mood Mood
 ---@field speech string
@@ -56,6 +58,7 @@ local S = {
   complaints = {},
   written = {},
   edits = {},
+  silenced = {},
   noticed = {},
   boldness = "normal",
   target = "streaming",
@@ -88,7 +91,10 @@ end
 
 ---@return renoise.Song
 local function song()
-  return assert(renoise.song(), "no song is loaded")
+  -- `assert` returns its message too, which would end up as an extra argument
+  -- in calls such as `apply.count(song())`.
+  local current = assert(renoise.song(), "no song is loaded")
+  return current
 end
 
 ---True when the role of a track is a weak guess that the user has not confirmed.
@@ -218,7 +224,7 @@ end
 local function same_devices(a, b)
   for i, track in ipairs(a.tracks) do
     local other = b.tracks[i]
-    if #track.devices ~= #other.devices then
+    if #track.devices ~= #other.devices or track.soloed ~= other.soloed then
       return false
     end
     for d, device in ipairs(track.devices) do
@@ -396,12 +402,21 @@ function M.refresh(why)
         end
       end
       kept = notes_lib.move(collect(), map)
+      local silenced = {} ---@type Silenced
+      for old, names in pairs(S.silenced) do
+        if map[old] then
+          silenced[map[old]] = names
+        end
+      end
+      S.silenced = silenced
     else
       local found = notes_lib.read(current.tool_data)
       remembered = found ~= nil
       kept = found and notes_lib.move(found, notes_lib.match(found.tracks, info.tracks))
         or notes_lib.empty()
       S.reference, S.reference_name = nil, nil
+      S.silenced = {}
+      solo.forget()
     end
     take_over(kept)
     S.noticed = {}
@@ -630,6 +645,7 @@ function M.listen()
   if S.busy then
     return false
   end
+  solo.finish(song())
   M.refresh()
   local index = master_index()
   if not index then
@@ -689,15 +705,13 @@ function M.apply()
   end
   M.sync()
   local moves = plan_lib.count(S.plan)
-  local owned, bypassed = apply.count(song())
+  local owned = apply.count(song())
   if moves == 0 and owned == 0 then
     say(lines.nothing_to_apply())
     changed()
     return nil
   end
-  if owned > 0 and bypassed == owned then
-    apply.set_bypass(song(), false) -- the comparison by ear is over
-  end
+  apply.switch_on(song(), S.silenced) -- a comparison by ear is over
   local report
   report, S.written = apply.apply(song(), S.plan, S.written, knowledge())
   hand.settle(S.edits)
@@ -716,6 +730,7 @@ function M.check()
   if S.busy or not in_sync() then
     return false
   end
+  solo.finish(song())
   M.sync()
   if not S.measurements then
     say(lines.problem "Let me listen first, so that I have something to compare with.")
@@ -831,6 +846,7 @@ function M.take_back()
   if S.busy then
     return
   end
+  apply.switch_on(song(), S.silenced)
   M.sync()
   local done, reason, keep = apply.take_back(song())
   if done then
@@ -852,6 +868,7 @@ function M.remove_all()
   if S.busy then
     return
   end
+  apply.switch_on(song(), S.silenced)
   M.sync()
   local removed = apply.remove_all(song(), knowledge())
   forget_check()
@@ -862,20 +879,37 @@ function M.remove_all()
   changed()
 end
 
----Bypass Clippy's devices, or switch them on again.
-function M.toggle_bypass()
+---Bypass Clippy's devices, or switch them on again, to compare by ear.
+---@param track integer? Only on this track. Default: in the whole song.
+function M.toggle_bypass(track)
   if S.busy then
     return
   end
-  local count, bypassed = apply.count(song())
+  local count, bypassed = apply.count(song(), track)
+  local name = track and S.info and S.info.tracks[track] and S.info.tracks[track].name or nil
   if count == 0 then
     say(lines.problem "I have no devices in this song yet.")
+  elseif bypassed < count then
+    apply.switch_off(song(), S.silenced, track)
+    say(lines.bypass(true, name))
   else
-    local bypass = bypassed < count
-    apply.set_bypass(song(), bypass)
-    say(lines.bypass(bypass))
+    apply.switch_on(song(), S.silenced, track)
+    say(lines.bypass(false, name))
   end
   S.info = song_reader.read(song(), S.info)
+  changed()
+end
+
+---Hear one track alone, or end that. The track is also selected.
+---@param track integer
+function M.toggle_solo(track)
+  if S.busy or not S.info or not S.info.tracks[track] then
+    return
+  end
+  S.info = song_reader.read(song(), S.info)
+  solo.set(song(), track, not S.info.tracks[track].soloed)
+  S.info = song_reader.read(song(), S.info)
+  S.selected = track
   changed()
 end
 

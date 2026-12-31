@@ -26,6 +26,7 @@
 
 local apply = require "src.apply"
 local measure = require "src.dsp.measure"
+local solo = require "src.solo"
 local wav = require "src.dsp.wav"
 local window = require "src.window"
 
@@ -50,7 +51,7 @@ local M = {}
 ---@field last integer The last one.
 ---@field selected_sequence integer Where the user was in the sequence. It is restored at the end.
 ---@field index integer
----@field mutes { track: renoise.Track, state: renoise.Track.MuteState }[] The mute state of each track at the start.
+---@field mutes SavedMute[] The mute state of each track at the start.
 ---@field owned { track: integer, device: renoise.AudioDevice, active: boolean }[]
 ---@field measurements table<integer, Measurement>
 ---@field path string
@@ -81,52 +82,6 @@ end
 
 local tick -- forward declaration
 
----Switch every solo off. Un-soloing one track changes the solo state of
----others: the members of a soloed group read as soloed too, and un-soloing
----one of them leaves the rest in a new solo state. So the tracks are scanned
----again after every change, until none is soloed. One pass over the tracks is
----not enough: it once left every track flagged as soloed, and the next solo
----then did nothing, so that tracks were measured as the whole mix.
----@param song renoise.Song
----@return boolean clear
-local function clear_solo(song)
-  for _ = 1, 4 * #song.tracks do
-    local found = false
-    for _, track in ipairs(song.tracks) do
-      if track.type ~= renoise.Track.TRACK_TYPE_MASTER and track.solo_state then
-        track.solo_state = false
-        found = true
-        break
-      end
-    end
-    if not found then
-      return true
-    end
-  end
-  return false
-end
-
----Clear any solo, then give every track the mute state it had at the start.
----A state belongs to its track, not to a track number: tracks can be added or
----removed while a run is going, and the numbers then point at other tracks.
----@param song renoise.Song
----@param mutes { track: renoise.Track, state: renoise.Track.MuteState }[]
-local function restore_mutes(song, mutes)
-  clear_solo(song)
-  for _, track in ipairs(song.tracks) do
-    if track.type ~= renoise.Track.TRACK_TYPE_MASTER then
-      for _, saved in ipairs(mutes) do
-        if rawequal(saved.track, track) then
-          if track.mute_state ~= saved.state then
-            track.mute_state = saved.state
-          end
-          break
-        end
-      end
-    end
-  end
-end
-
 ---Put the song back as it was and report.
 ---@param problem string?
 local function finish(problem)
@@ -141,7 +96,7 @@ local function finish(problem)
   end
   -- Each part is protected on its own: a track or a device may be gone by now,
   -- and that must not keep the rest from being put back.
-  pcall(restore_mutes, finished.song, finished.mutes)
+  pcall(solo.restore, finished.song, finished.mutes)
   for _, entry in ipairs(finished.owned) do
     pcall(function()
       if entry.device.is_active ~= entry.active then
@@ -307,7 +262,7 @@ local function start_job()
   local current = assert(run)
   local job = current.jobs[current.index]
   local song = current.song
-  restore_mutes(song, current.mutes)
+  solo.restore(song, current.mutes)
   if job.track then
     song.tracks[job.track].solo_state = true
     -- A measurement of the wrong sound is worse than none.
@@ -451,7 +406,7 @@ function M.start(song, opts)
     last = #song.sequencer.pattern_sequence,
     selected_sequence = song.selected_sequence_index,
     index = 1,
-    mutes = {},
+    mutes = {}, -- read below, after the solo is cleared
     owned = {},
     measurements = {},
     path = os.tmpname "wav",
@@ -462,7 +417,7 @@ function M.start(song, opts)
   }
   -- A solo that is still on would hide most of the mix. It is switched off,
   -- as the solo button itself would do, before the mute states are saved.
-  clear_solo(song)
+  solo.finish(song)
   if opts.first and opts.last then
     new.first = math.max(1, math.min(opts.first, new.last))
     new.last = math.max(new.first, math.min(opts.last, new.last))
@@ -471,6 +426,7 @@ function M.start(song, opts)
   elseif opts.range == "busy" then
     new.first, new.last = M.busiest(song)
   end
+  new.mutes = solo.mutes(song)
   local routed = may_route(song)
   for _, index in ipairs(opts.tracks) do
     local track = song.tracks[index]
@@ -486,9 +442,6 @@ function M.start(song, opts)
     end
   end
   for index, track in ipairs(song.tracks) do
-    if track.type ~= renoise.Track.TRACK_TYPE_MASTER then
-      new.mutes[#new.mutes + 1] = { track = track, state = track.mute_state }
-    end
     for _, entry in ipairs(apply.owned(track)) do
       new.owned[#new.owned + 1] =
         { track = index, device = entry.device, active = entry.device.is_active }

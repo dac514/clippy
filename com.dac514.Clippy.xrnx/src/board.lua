@@ -33,6 +33,7 @@ local M = {}
 ---@field blocks BoardBlock[]
 ---@field mine integer Clippy's devices on the track after Apply.
 ---@field pending integer Blocks that Apply would add, change or remove.
+---@field soloed boolean
 
 ---@param n integer
 ---@param one string
@@ -262,6 +263,7 @@ function M.rows(info, plan, role_of, written)
       blocks = M.blocks(track, track_plan, (written or {})[track.index]),
       mine = 0,
       pending = 0,
+      soloed = track.soloed == true,
     }
     for _, block in ipairs(row.blocks) do
       if block.kind ~= "yours" and block.kind ~= "remove" then

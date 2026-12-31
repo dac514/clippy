@@ -355,11 +355,12 @@ end
 
 ---Number of Clippy's devices in the song, and how many of them are bypassed.
 ---@param song renoise.Song
+---@param only integer? Count on this track only.
 ---@return integer count, integer bypassed
-function M.count(song)
+function M.count(song, only)
   local count, bypassed = 0, 0
-  for _, track in ipairs(song.tracks) do
-    for _, entry in ipairs(M.owned(track)) do
+  for index, track in ipairs(song.tracks) do
+    for _, entry in ipairs((only == nil or only == index) and M.owned(track) or {}) do
       count = count + 1
       if not entry.device.is_active then
         bypassed = bypassed + 1
@@ -369,21 +370,49 @@ function M.count(song)
   return count, bypassed
 end
 
----Bypass or enable all of Clippy's devices, to compare with and without.
+---The devices that a comparison by ear switched off, by track index and
+---device name. A device that the user switched off is not among them.
+---@alias Silenced table<integer, table<string, boolean>>
+
+---Switch Clippy's devices off, to hear the song or one track without them.
 ---@param song renoise.Song
----@param bypassed boolean
----@return integer changed
-function M.set_bypass(song, bypassed)
-  local changed = 0
-  for _, track in ipairs(song.tracks) do
-    for _, entry in ipairs(M.owned(track)) do
-      if entry.device.is_active == bypassed then
-        entry.device.is_active = not bypassed
-        changed = changed + 1
+---@param silenced Silenced What was switched off is added here.
+---@param only integer? Only on this track.
+function M.switch_off(song, silenced, only)
+  for index, track in ipairs(song.tracks) do
+    for _, entry in ipairs((only == nil or only == index) and M.owned(track) or {}) do
+      if entry.device.is_active then
+        entry.device.is_active = false
+        silenced[index] = silenced[index] or {}
+        silenced[index][entry.name] = true
       end
     end
   end
-  return changed
+end
+
+---Switch on again what a comparison switched off. When there is no record of
+---one but all devices are off, for example because the song was saved like
+---that, all of them go on.
+---@param song renoise.Song
+---@param silenced Silenced What was switched on again is taken out.
+---@param only integer? Only on this track.
+function M.switch_on(song, silenced, only)
+  local known = false
+  for index in pairs(silenced) do
+    known = known or only == nil or only == index
+  end
+  local count, bypassed = M.count(song, only)
+  local all = not known and count > 0 and count == bypassed
+  for index, track in ipairs(song.tracks) do
+    if only == nil or only == index then
+      for _, entry in ipairs(M.owned(track)) do
+        if (all or (silenced[index] or {})[entry.name]) and not entry.device.is_active then
+          entry.device.is_active = true
+        end
+      end
+      silenced[index] = nil
+    end
+  end
 end
 
 return M
