@@ -135,6 +135,19 @@ do -- Never more than three other actions, and never a hole in the list.
   end
 end
 
+do -- The line above the plan.
+  local fresh = state { listened = true, moves = 5, pending = true }
+  t.check(flow.hint(fresh):find "would add" ~= nil, "hint: a first plan explains the colours")
+  local again = state { listened = true, moves = 5, in_song = 4, pending = true, history = 1 }
+  t.check(flow.hint(again):find "Dashed" ~= nil, "hint: a changed plan explains the dashed blocks")
+  local done = state { listened = true, moves = 5, in_song = 4, history = 1 }
+  t.check(flow.hint(done):find "they do" ~= nil, "hint: after Apply")
+  done.checked = true
+  t.check(flow.hint(done):find "changed" ~= nil, "hint: after Check")
+  done.hand = true
+  t.check(flow.hint(done):find "grey picture" ~= nil, "hint: the user's own settings are explained")
+end
+
 do -- The header.
   local steps = flow.steps "plan"
   t.eq(#steps, 3, "steps: three steps")

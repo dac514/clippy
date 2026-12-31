@@ -4,6 +4,7 @@
 ]]
 
 local devices = require "src.devices"
+local solo = require "src.solo"
 
 local M = {}
 
@@ -75,6 +76,22 @@ local function instruments_of(song, track_index)
   return list
 end
 
+---The parameter values of one of Clippy's devices, and which are automated.
+---@param device renoise.AudioDevice
+---@return table<integer, number> values
+---@return table<integer, boolean>? automated
+local function values_of(device)
+  local values, automated = {}, nil
+  for index, parameter in ipairs(device.parameters) do
+    values[index] = parameter.value
+    if parameter.is_automated then
+      automated = automated or {}
+      automated[index] = true
+    end
+  end
+  return values, automated
+end
+
 ---@param song renoise.Song
 ---@param previous SongInfo? An earlier reading of the same song. What its tracks play is
 ---taken from there when the tracks are still the same, so only the devices are read again.
@@ -112,17 +129,35 @@ function M.read(song, previous)
       instruments = {},
       samples = {},
       has_reverb = false,
+      soloed = track.type ~= renoise.Track.TRACK_TYPE_MASTER and track.solo_state or false,
       devices = {},
     }
-    for i = 2, #track.devices do
-      local device = track.devices[i]
-      entry.devices[#entry.devices + 1] = {
+    if entry.type == "master" then
+      -- An automated fader has no one value. Check finds out what it does to the peaks.
+      local fader = track.postfx_volume
+      entry.fader_db = (fader.is_automated or fader.value <= 0) and 0
+        or 20 * math.log10(fader.value)
+    end
+    local chain, names = track.devices, {}
+    for i = 2, #chain do
+      names[i] = chain[i].display_name
+    end
+    names[1] = "" -- the track's own volume and panning
+    local owned = devices.owned_in(names)
+    for i = 2, #chain do
+      local device = chain[i]
+      ---@type SongDevice
+      local found = {
         name = device.name,
-        display_name = device.display_name,
+        display_name = names[i],
         path = device.device_path,
-        owned = devices.is_owned(device.display_name),
+        owned = owned[i] == true,
         active = device.is_active,
       }
+      if found.owned then
+        found.values, found.automated = values_of(device)
+      end
+      entry.devices[#entry.devices + 1] = found
       if device.name:lower():find("reverb", 1, true) or device.name == "Convolver" then
         entry.has_reverb = true
       end
@@ -142,6 +177,10 @@ function M.read(song, previous)
       end
     end
     info.tracks[index] = entry
+  end
+  local chosen = solo.chosen(info.tracks, solo.last(song))
+  for index, track in ipairs(info.tracks) do
+    track.soloed = chosen[index] == true
   end
   return info
 end

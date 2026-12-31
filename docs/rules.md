@@ -150,7 +150,8 @@ Add an entry to `M.problems` in `src/rules/mix.lua`:
 }
 ```
 
-Each id under `remedies` must be a rule of that kind of track. A problem can also name
+The dialog gives each picked problem a colour and marks what it changed, so there is
+nothing to do for that. Each id under `remedies` must be a rule of that kind of track. A problem can also name
 rules from `M.generic`, which fit any track, with `generic = { "boxy" }`.
 
 ### Add a loudness target

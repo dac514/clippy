@@ -24,6 +24,14 @@ function M.hello()
       .. "Nothing in your song changes until you say so."
 end
 
+---The song holds notes from an earlier session.
+---@return Mood, string
+function M.welcome_back()
+  return "idle",
+    "Welcome back. I remember what I put into this song and what you changed. "
+      .. "Let me listen, then I can show you the plan."
+end
+
 ---@param done integer
 ---@param total integer
 ---@param name string
@@ -38,10 +46,10 @@ end
 ---@field findings { track: string, label: string, text: string }[]
 ---@field moves integer Active moves.
 ---@field tracks integer Tracks with active moves.
----@field asking { name: string, role: string, more: integer? }? The first track whose role is a weak guess, and how many more there are.
----@field unknown integer? Tracks whose role could not be guessed at all.
+---@field unsure { name: string, role: string? }[]? The tracks whose role is not settled, with the label of the guess when there is one.
 ---@field heard string? Which part of the song was listened to, when it was not all of it.
 ---@field notes string[]
+---@field pending boolean? True when Apply would change the song.
 
 ---Which part of the song Clippy listened to, as a sentence. Nothing for the
 ---whole song.
@@ -103,52 +111,111 @@ function M.plan(s)
     parts[#parts + 1] = "I listened to every track and found no faults. "
       .. "If something still sounds wrong, tell me what you hear."
   end
-  -- Tracks that the rules cannot place get the general rules. A guess is
-  -- only shown, with a question mark, until the user confirms it.
-  local guesses = s.asking and (1 + (s.asking.more or 0)) or 0
-  local unsure = guesses + (s.unknown or 0)
-  if s.asking and mood ~= "clipped" then
-    mood = "asking"
+  -- Tracks that the rules cannot place get the general rules. Each of them has
+  -- a yellow question mark in the plan until the user settles what it is.
+  local unsure = s.unsure or {}
+  for _, track in ipairs(unsure) do
+    if track.role and mood ~= "clipped" then
+      mood = "asking" -- there is a guess to say yes or no to
+    end
   end
-  if unsure == 1 and s.asking then
+  if #unsure == 1 and unsure[1].role then
     parts[#parts + 1] = ('I am not sure what %s is. My guess is "%s". Click it in the plan to set what it is.'):format(
-      s.asking.name,
-      s.asking.role
+      unsure[1].name,
+      unsure[1].role
     )
-  elseif unsure == 1 then
-    parts[#parts + 1] = "I could not tell what one track is, so it gets my general rules. "
-      .. "Click a track in the plan to set what it is."
-  elseif unsure > 1 then
+  elseif #unsure == 1 then
+    parts[#parts + 1] = (
+      "I could not tell what %s is, so it gets my general rules. "
+      .. "Click it in the plan to set what it is."
+    ):format(unsure[1].name)
+  elseif #unsure > 1 then
     parts[#parts + 1] = (
       "I am not sure what %d tracks are, so they get my general rules. "
-      .. "Click a track in the plan to set what it is."
-    ):format(unsure)
-    if guesses > 0 then
-      parts[#parts + 1] = "A question mark shows my guess."
-    end
+      .. "They have a yellow question mark in the plan. Click one to set what it is."
+    ):format(#unsure)
   end
   for _, note in ipairs(s.notes) do
     parts[#parts + 1] = note
+  end
+  if closing and s.pending == false then
+    closing = "All of my plan is in the song already."
   end
   parts[#parts + 1] = closing
   return mood, table.concat(parts, " ")
 end
 
+---Names as a part of a sentence: "Kick, Snare and 2 more".
+---@param names string[]
+---@return string
+local function list(names)
+  if #names > 4 then
+    return ("%s and %d more"):format(table.concat(names, ", ", 1, 3), #names - 3)
+  elseif #names > 1 then
+    return table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]
+  end
+  return names[1] or ""
+end
+
+---What a problem that the user picked changed in the plan.
+---@class ComplaintResult
+---@field added integer Changes that are new in the plan.
+---@field removed integer Changes that the problem took out.
+---@field tracks string[] The names of the tracks that it is about.
+
 ---@param label string
 ---@param advice string
----@param switched integer
+---@param result ComplaintResult
 ---@return Mood, string
-function M.complaint(label, advice, switched)
-  if switched == 0 then
-    return "sorry",
-      ('You said "%s". My advice: %s I found no track where that applies.'):format(label, advice)
+function M.complaint(label, advice, result)
+  local said = ('You said "%s". My advice: %s '):format(label, advice)
+  if result.added > 0 then
+    return "idle",
+      said .. ("I added %s on %s."):format(
+        count(result.added, "change", "changes"),
+        list(result.tracks)
+      )
+  elseif result.removed > 0 then
+    return "idle",
+      said .. ("I took out %s on %s."):format(
+        count(result.removed, "change", "changes"),
+        list(result.tracks)
+      )
+  elseif #result.tracks > 0 then
+    return "idle", said .. ("The plan does that already on %s."):format(list(result.tracks))
+  end
+  return "sorry", said .. "I found no track where that applies."
+end
+
+---What Clippy says when it sees what the user did to one of its devices.
+---@param kind "changed"|"removed"|"back"
+---@param device string The device, without the mark: "EQ".
+---@param track string
+---@return Mood, string
+function M.noticed(kind, device, track)
+  if kind == "removed" then
+    return "idle",
+      ("I see that you removed my %s on %s. I leave it out. Tick its changes to bring it back."):format(
+        device,
+        track
+      )
+  elseif kind == "back" then
+    return "idle", ("My %s on %s is back."):format(device, track)
   end
   return "idle",
-    ('You said "%s". My advice: %s I added %s to the plan.'):format(
-      label,
-      advice,
-      count(switched, "change", "changes")
-    )
+    (
+      "I see that you changed my %s on %s. Your settings are part of the plan now, and I keep them. "
+      .. "The round arrow next to a change brings back what I proposed."
+    ):format(device, track)
+end
+
+---@param n integer Devices of Clippy that went back.
+---@return Mood, string
+function M.undone(n)
+  if n == 0 then
+    return "sorry", "You undid the last Apply. My devices are out of the song."
+  end
+  return "sorry", "You undid the last Apply. My devices are as they were before it."
 end
 
 ---@return Mood, string
@@ -160,7 +227,7 @@ end
 ---@return Mood, string
 function M.applied(report)
   local parts = {}
-  local devices = report.inserted + report.updated
+  local devices = report.devices
   if devices == 0 and report.removed > 0 then
     parts[#parts + 1] = ("Done. I removed %s."):format(count(report.removed, "device", "devices"))
   else
@@ -183,11 +250,24 @@ end
 ---@field peak number
 ---@field clipped integer
 ---@field target number
----@field ceiling number
+---@field over number? How far the peaks are over the ceiling, in dB, when they are.
+---@field limiter "off"|"mine"|"yours" Who set the limiter on the master.
 ---@field lines string[] Per-move results, most telling first.
 ---@field adjusting boolean True while the loudness is corrected with another pass.
 ---@field stuck boolean? True when the limiter and the level cannot go further.
+---@field hands_off boolean? True when the user set the limiter or the level.
 
+-- Why the peaks can stay too high after Check has done what it can. Each text
+-- says what the user can do.
+local WHY_OVER = {
+  off = "My limiter is not in the plan. Tick it on the master to keep the peaks down.",
+  yours = "You set the limiter yourself, so I leave it as it is. "
+    .. "The round arrow next to it brings my setting back.",
+  mine = "Something after my limiter on the master makes the sound louder. Turn that down.",
+}
+
+---The red face is only for a master that clips. Everything else is a result
+---that Clippy explains, not an alarm.
 ---@param s CheckSummary
 ---@return Mood, string
 function M.checked(s)
@@ -197,18 +277,26 @@ function M.checked(s)
     s.lufs,
     s.peak
   )
-  if s.clipped > 0 or s.peak > s.ceiling + 0.3 then
-    mood = "clipped"
-    parts[#parts + 1] = "That is over the ceiling."
-  elseif math.abs(s.lufs - s.target) <= 0.7 then
-    parts[#parts + 1] = "That is on target."
-  else
+  local on_target = math.abs(s.lufs - s.target) <= 0.7
+  if not on_target then
     parts[#parts + 1] = ("The target is %.1f LUFS."):format(s.target)
+  end
+  if s.clipped > 0 or s.over then
+    mood = s.clipped > 0 and "clipped" or "idle"
+    parts[#parts + 1] = s.clipped > 0 and "The master still clips."
+      or ("The peaks are %.1f dB higher than I want."):format(s.over)
+    if not s.adjusting then
+      parts[#parts + 1] = WHY_OVER[s.limiter]
+    end
+  elseif on_target then
+    parts[#parts + 1] = "That is on target."
   end
   if s.adjusting then
     parts[#parts + 1] = "I am adjusting the level and will measure again."
     mood = "listening"
-  elseif s.stuck then
+  elseif s.hands_off and not on_target then
+    parts[#parts + 1] = "You set the level on the master yourself, so I leave it as it is."
+  elseif s.stuck and not on_target then
     parts[#parts + 1] = "The limiter and the level are at their limits, so I cannot get closer."
   end
   for i = 1, math.min(2, #s.lines) do
@@ -234,6 +322,11 @@ function M.removed(removed)
     )
 end
 
+---@return Mood, string
+function M.tracks_changed()
+  return "sorry", "The tracks of the song changed. I kept what you set, but I have to listen again."
+end
+
 ---@param reason string
 ---@return Mood, string
 function M.problem(reason)
@@ -241,9 +334,15 @@ function M.problem(reason)
 end
 
 ---@param bypassed boolean
+---@param track string? The track, when it is not about the whole mix.
 ---@return Mood, string
-function M.bypass(bypassed)
-  if bypassed then
+function M.bypass(bypassed, track)
+  if track then
+    if bypassed then
+      return "idle", ("My devices on %s are off. This is the track without me."):format(track)
+    end
+    return "happy", ("My devices on %s are on again."):format(track)
+  elseif bypassed then
     return "idle", "My devices are off. This is your mix without me."
   end
   return "happy", "My devices are on again."

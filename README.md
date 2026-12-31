@@ -6,6 +6,8 @@ Clippy is a mix and master assistant for [Renoise](https://www.renoise.com). It 
 your song, tells you what it finds, and shows a plan of native devices that fix it. You see
 the plan before anything changes, and you can take it back.
 
+[Watch the two-minute demo on YouTube](https://youtu.be/7po10GUJrb8).
+
 ![Clippy shows its plan for a song whose master clips](docs/images/plan.png)
 
 ## The idea
@@ -33,7 +35,7 @@ The dialog shows three steps, and one orange button is always the next thing to 
 3. **Check.** Clippy listens again and compares. On the master it sets the level until the
    loudness is on target.
 
-![The spectrum of a kick, with the planned cut on its ringing peak](docs/images/track.png)
+![After Check: the user changed the EQ on the snare, and dots show which problem each change is for](docs/images/track.png)
 
 Clippy also takes orders. Tell it that the mix is muddy and it adds the usual cuts. Tell it
 that the kick needs more attack and it adds that boost. Matters of taste are yours, so it
@@ -42,6 +44,9 @@ never adds them by itself.
 What it puts into your song are plain Renoise devices, such as EQ 10 and Maximizer, with
 names that start with "Clippy". It never touches your own devices, and **Take it back**
 removes its own.
+
+You stay in charge of the mix. Change or delete any of its devices in Renoise, and Clippy
+takes that into the plan and keeps it. One click brings its own proposal back.
 
 The user guide is in [`com.dac514.Clippy.xrnx/README.md`](com.dac514.Clippy.xrnx/README.md).
 
@@ -69,7 +74,7 @@ to start:
 
 ## How it is built
 
-Clippy works in seven steps, and each step has its own module in
+Clippy works in eight steps, and each step has its own module in
 `com.dac514.Clippy.xrnx/src/`.
 
 | Step | Module | What it does |
@@ -80,6 +85,7 @@ Clippy works in seven steps, and each step has its own module in
 | Plan | `planner.lua`, `rules/` | Turns rules and measurements into a plan, which is plain data. |
 | Show | `ui.lua`, `board.lua`, `flow.lua` | Draws the dialog: the steps, the mascot, the plan and the spectrum. |
 | Apply | `apply.lua`, `devices.lua` | Turns the plan into native devices, and takes them back. |
+| Follow | `hand.lua`, `notes.lua` | Takes the user's own changes into the plan, and remembers them in the song file. |
 | Check | `session.lua` | Renders again, compares, and sets the level to the target. |
 
 Only a few modules touch Renoise. The rest is plain Lua with unit tests, so the audio maths

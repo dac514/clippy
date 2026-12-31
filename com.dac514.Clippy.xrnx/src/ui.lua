@@ -15,7 +15,6 @@
   `just views` and `dev.set`.
 ]]
 
-local board_lib = require "src.board"
 local board_view = require "src.ui.board"
 local curve_view = require "src.ui.curve"
 local flow = require "src.flow"
@@ -39,9 +38,28 @@ local SIDE_WIDTH = WIDTH - curve_view.WIDTH - GAP
 -- main one is this much wider than the others.
 local MAIN_WEIGHT = 1.5
 local BUTTON_GAP = 4
+local RESET_WIDTH = 18
+local DOT_WIDTH = 11
+local PROBLEM_ROOM = 226 -- for the names of the picked problems
+local ROLE_WIDTH = 170
+local COMPARE_WIDTH = 146
+local CHAR_WIDTH = 6.4 -- of the normal font, on average and rounded up
 
 local COLOR_DEFAULT = { 0, 0, 0 }
 local COLOR_MAIN = { 214, 128, 48 }
+
+-- The colours of the problems that the user picked. They are light, so that they
+-- show on the orange blocks, and none of them is the yellow of a question mark.
+local PROBLEM_COLORS = {
+  { 138, 232, 178 },
+  { 255, 158, 206 },
+  { 200, 176, 255 },
+  { 244, 244, 238 },
+  { 146, 208, 255 },
+}
+local DOT = "●"
+M.PROBLEM_CHIPS = 4
+M.DOTS = 2 -- the most dots that a line in the list of changes shows
 
 local BOLDNESS = { "gentle", "normal", "bold" }
 local BOLDNESS_LABELS = { "Gentle", "Normal", "Bold" }
@@ -79,17 +97,6 @@ end
 
 -- Marks a choice of a popup that is on. Choosing it again takes it out.
 local TICK = "✓ "
-
----What the line above the plan says in each stage.
----@type table<Stage, string>
-local PLAN_HINTS = {
-  start = "These are your tracks and their devices. I add nothing before I have listened.",
-  listening = "I am listening to the track that is lit.",
-  plan = "Grey blocks are your devices. Orange blocks are what I would add. Click a track to see why.",
-  applied = "Orange blocks are my devices in your song. Click a track to see what they do.",
-  checking = "I am listening to the track that is lit.",
-  checked = "Orange blocks are my devices in your song. Click a track to see what changed.",
-}
 
 -- A text view grows with its text and would widen the whole dialog, so long
 -- texts are cut. The full text is in the tooltip.
@@ -161,18 +168,26 @@ function M.build(app)
   local face = mascot_view.new(vb, "mascot")
   local curve = curve_view.new(vb, "curve")
   local track_count = S.info and #S.info.tracks or board_view.MIN_ROWS
+  ---The track is also selected in Renoise, so that its devices show there.
+  ---@param track integer
+  local function select_in_renoise(track)
+    local song = renoise.song()
+    if song and track <= #song.tracks and song.selected_track_index ~= track then
+      song.selected_track_index = track
+    end
+  end
   local board = board_view.new(vb, "board", {
     width = WIDTH,
     rows = math.max(board_view.MIN_ROWS, math.min(board_view.MAX_ROWS, track_count)),
     scrollbar = track_count > board_view.MAX_ROWS,
     guard = app.guard,
     on_select = function(track)
-      -- The track is also selected in Renoise, so that its devices show there.
-      local song = renoise.song()
-      if song and track <= #song.tracks and song.selected_track_index ~= track then
-        song.selected_track_index = track
-      end
+      select_in_renoise(track)
       session.select(track)
+    end,
+    on_solo = function(track)
+      select_in_renoise(track)
+      session.toggle_solo(track)
     end,
   })
 
@@ -212,6 +227,34 @@ function M.build(app)
       end),
     })
   end
+  -- The problems that the user picked: a dot in the colour that also marks the
+  -- blocks, and the name. A click on the name goes to the next track.
+  local problem_ids = {} ---@type string[]
+  local problem_row = vb:row { spacing = 8 }
+  for slot = 1, M.PROBLEM_CHIPS do
+    problem_row:add_view(vb:row {
+      id = "problem_" .. slot .. "_chip",
+      spacing = -2,
+      visible = false,
+      vb:text {
+        id = "problem_" .. slot .. "_dot",
+        text = DOT,
+        style = "custom",
+        color = PROBLEM_COLORS[1],
+      },
+      vb:link {
+        id = "problem_" .. slot,
+        text = "",
+        notifier = act(function()
+          local track = problem_ids[slot] and session.next_track(problem_ids[slot])
+          if track then
+            select_in_renoise(track)
+          end
+        end),
+      },
+    })
+  end
+  problem_row:add_view(vb:text { id = "problem_more", text = "", style = "disabled" })
   local header = vb:row {
     spacing = GAP,
     face.view,
@@ -245,7 +288,7 @@ function M.build(app)
             end
           end),
         },
-        vb:text { id = "said", text = "", style = "disabled" },
+        problem_row,
       },
     },
   }
@@ -269,11 +312,40 @@ function M.build(app)
           end
         end),
       },
+      vb:row {
+        id = "move_" .. row .. "_dots",
+        visible = false,
+        vb:text {
+          id = "move_" .. row .. "_dot_1",
+          text = DOT,
+          style = "custom",
+          color = COLOR_DEFAULT,
+        },
+        vb:text {
+          id = "move_" .. row .. "_dot_2",
+          text = DOT,
+          style = "custom",
+          color = COLOR_DEFAULT,
+        },
+      },
       vb:text {
         id = "move_" .. row .. "_text",
         text = "",
         width = SIDE_WIDTH - row_height - 22,
         height = row_height,
+      },
+      vb:bitmap {
+        id = "move_" .. row .. "_reset",
+        bitmap = "Icons/ClippyUndo.png",
+        mode = "body_color",
+        width = RESET_WIDTH,
+        height = row_height,
+        visible = false,
+        notifier = act(function()
+          if move_ids[row] then
+            session.reset_move(S.selected, move_ids[row])
+          end
+        end),
       },
     })
   end
@@ -401,6 +473,49 @@ function M.build(app)
     },
   }
 
+  -- What the selected track is, and the comparison for this track. A stack holds
+  -- the button at the right edge, whatever the length of the texts.
+  local title_row = vb:stack {
+    autosize = false,
+    width = WIDTH,
+    height = 22,
+    views = {
+      vb:row {
+        spacing = 8,
+        vb:text { id = "title", text = "", font = "big" },
+        vb:text { id = "is_a", text = "is a" },
+        vb:popup {
+          id = "role",
+          width = ROLE_WIDTH,
+          items = { "-" },
+          value = 1,
+          tooltip = "What this track is. My rules depend on it.\n"
+            .. "The first entry is my own choice. Pick it to undo yours.",
+          notifier = act(function(value)
+            if value == 1 and #role_choices > 1 then
+              session.reset_role(S.selected)
+              update()
+            elseif role_choices[value - 1] then
+              session.set_role(S.selected, role_choices[value - 1])
+            end
+          end),
+        },
+        vb:text { id = "role_why", text = "", style = "disabled" },
+      },
+      vb:button {
+        id = "track_bypass",
+        text = "",
+        width = COMPARE_WIDTH,
+        height = 20,
+        origin = { x = WIDTH - COMPARE_WIDTH, y = 0 },
+        visible = false,
+        notifier = act(function()
+          session.toggle_bypass(S.selected)
+        end),
+      },
+    },
+  }
+
   local root = vb:column {
     id = "root",
     margin = renoise.ViewBuilder.DEFAULT_DIALOG_MARGIN,
@@ -413,28 +528,7 @@ function M.build(app)
       vb:text { id = "plan_hint", text = "", style = "disabled" },
     },
     board.view,
-    vb:row {
-      spacing = 8,
-      vb:text { id = "title", text = "", font = "big" },
-      vb:text { id = "is_a", text = "is a" },
-      vb:popup {
-        id = "role",
-        width = 170,
-        items = { "-" },
-        value = 1,
-        tooltip = "What this track is. My rules depend on it.\n"
-          .. "The first entry is my own choice. Pick it to undo yours.",
-        notifier = act(function(value)
-          if value == 1 and #role_choices > 1 then
-            session.reset_role(S.selected)
-            update()
-          elseif role_choices[value - 1] then
-            session.set_role(S.selected, role_choices[value - 1])
-          end
-        end),
-      },
-      vb:text { id = "role_why", text = "", style = "disabled" },
-    },
+    title_row,
     vb:row { spacing = GAP, curve.view, side },
     vb:multiline_text {
       id = "reasons",
@@ -466,7 +560,7 @@ function M.build(app)
       return
     end
     updating = true
-    local state = session.flow() ---@type FlowState
+    local state, rows = session.flow() ---@type FlowState, BoardRow[]
     local stage = flow.stage(state)
     local busy = state.busy ~= nil
     local listened = state.listened
@@ -508,29 +602,59 @@ function M.build(app)
     end
 
     -- What the user said is wrong with the mix.
-    local said, items = {}, { "Pick a problem..." }
+    local items = { "Pick a problem..." }
     for _, problem in ipairs(MIX_PROBLEMS) do
       local on = session.has_complaint(problem.id)
-      if on then
-        said[#said + 1] = problem.label:lower()
-      end
       items[#items + 1] = (on and TICK or "") .. problem.label
     end
     views.problem.items = items
     views.problem.value = 1
     views.problem.active = listened and not busy
-    views.said.text = (#said > 0) and fit("You said: " .. table.concat(said, ", ") .. ".", 64) or ""
+    local problem_color = {} ---@type table<string, integer[]>
+    problem_ids = {}
+    local picked = session.problems(rows)
+    local room, hidden = PROBLEM_ROOM, {}
+    for slot = 1, math.max(M.PROBLEM_CHIPS, #picked) do
+      local problem = picked[slot]
+      local link = views["problem_" .. slot]
+      if problem then
+        problem_color[problem.id] = PROBLEM_COLORS[problem.color]
+      end
+      if problem and link and #hidden == 0 then
+        link.width = 4 -- it only grows
+        link.text = problem.label
+        room = room - link.width - 20
+      end
+      if problem and (not link or #hidden > 0 or room < 0) then
+        hidden[#hidden + 1] = problem.label
+        problem = nil
+      end
+      if link then
+        views["problem_" .. slot .. "_chip"].visible = problem ~= nil
+        if problem then
+          problem_ids[slot] = problem.id
+          views["problem_" .. slot .. "_dot"].color = PROBLEM_COLORS[problem.color]
+          link.tooltip = (#problem.tracks > 0)
+              and ("I changed something for this on: %s.\nClick to go to the next one."):format(
+                table.concat(problem.tracks, ", ")
+              )
+            or "I found no track where this applies."
+        end
+      end
+    end
+    views.problem_more.text = ""
+    views.problem_more.width = 4
+    views.problem_more.text = (#hidden > 0) and ("+%d"):format(#hidden) or ""
+    views.problem_more.tooltip = table.concat(hidden, ", ")
 
     -- The plan.
-    views.plan_hint.text = PLAN_HINTS[stage]
-    local guessed = {} ---@type table<integer, string>
-    for _, track in ipairs(info.tracks) do
-      guessed[track.index] = session.guessed(track.index)
-    end
-    board.set(board_lib.rows(info, listened and plan or nil, session.role), {
+    views.plan_hint.text = flow.hint(state)
+    local unsure = session.unsure()
+    board.set(rows, {
       selected = S.selected,
       busy_track = S.progress and S.progress.track or nil,
-      guessed = guessed,
+      unsure = unsure,
+      problem_color = problem_color,
       role_label = planner.role_label,
     })
 
@@ -562,10 +686,30 @@ function M.build(app)
       local why = guess and guess.why or ""
       if S.chosen[track.index] then
         why = "You set this. Pick the first entry of the list to let me decide again."
-      elseif session.guessed(track.index) then
-        why = ('My guess is "%s". %s'):format(planner.role_label(session.guessed(track.index)), why)
+      elseif unsure[track.index] then
+        why = ('My guess is "%s". %s'):format(planner.role_label(unsure[track.index]), why)
+      elseif unsure[track.index] == false then
+        why = "I cannot tell, so it gets my general rules. Set it here."
       end
-      views.role_why.text = fit(why, 70)
+      -- With and without Clippy, for this track only.
+      local mine, off = 0, 0
+      for _, device in ipairs(track.devices) do
+        if device.owned then
+          mine = mine + 1
+          off = off + (device.active and 0 or 1)
+        end
+      end
+      views.track_bypass.visible = mine > 0
+      views.track_bypass.active = not busy
+      views.track_bypass.text = (mine == off) and "Hear it with Clippy" or "Hear it without Clippy"
+      views.track_bypass.tooltip = "Switch my devices on this track off and on, to compare by ear.\n"
+        .. "The button at the top does the same for the whole song."
+      local room = WIDTH - ROLE_WIDTH - views.title.width - views.is_a.width - 4 * 8
+      if mine > 0 then
+        room = room - COMPARE_WIDTH
+      end
+      views.role_why.width = 4 -- it only grows, too
+      views.role_why.text = fit(why, math.max(8, math.floor(room / CHAR_WIDTH)))
       views.role_why.tooltip = why
 
       local before = S.measurements and S.measurements[track.index]
@@ -576,6 +720,7 @@ function M.build(app)
         after = after,
         reference = (track.type == "master") and S.reference or nil,
         moves = active,
+        proposal = listened and plan_lib.proposal(track_plan) or nil,
       }
       local nothing
       if not listened then
@@ -592,7 +737,7 @@ function M.build(app)
       move_ids, add_actions = {}, {}
       local listed, wishes = {}, {}
       for _, move in ipairs(listened and track_plan.moves or {}) do
-        if not move.wish or move.on then
+        if not move.wish or move.on or move.hand or move.removed then
           listed[#listed + 1] = move
         elseif not move.disabled then
           wishes[#wishes + 1] = move
@@ -608,20 +753,61 @@ function M.build(app)
         shown_track, move_scroll = track.index, 0
       end
       move_scroll = math.max(0, math.min(move_scroll, math.max(0, #listed - M.MOVE_ROWS)))
+      -- When one line has a dot, all lines leave room for it, so that the texts
+      -- start at the same place.
+      local dots_of, most_dots = {}, 0 ---@type table<Move, integer[][]>, integer
+      for _, move in ipairs(listed) do
+        local colors = {}
+        for _, problem in ipairs(move.problems or {}) do
+          colors[#colors + 1] = problem_color[problem]
+        end
+        dots_of[move] = colors
+        most_dots = math.max(most_dots, math.min(#colors, M.DOTS))
+      end
       for row = 1, M.MOVE_ROWS do
         local move = listed[move_scroll + row]
         local box, text = views["move_" .. row .. "_on"], views["move_" .. row .. "_text"]
+        local reset = views["move_" .. row .. "_reset"]
+        local touched = move ~= nil and (move.hand or move.removed) or false
         box.visible = move ~= nil
+        reset.visible = touched
+        reset.active = not busy
+        local colors = move and dots_of[move] or {}
+        for i = 1, M.DOTS do
+          local dot = views["move_" .. row .. "_dot_" .. i]
+          dot.visible = i <= most_dots
+          dot.text = colors[i] and DOT or ""
+          dot.color = colors[i] or COLOR_DEFAULT
+        end
+        views["move_" .. row .. "_dots"].visible = move ~= nil and most_dots > 0
+        -- A text view only grows, so it is emptied before it gets its width.
+        text.text = ""
+        text.width = SIDE_WIDTH
+          - row_height
+          - 22
+          - (touched and RESET_WIDTH + 4 or 0)
+          - (most_dots > 0 and most_dots * DOT_WIDTH + 4 or 0)
         if move then
           move_ids[row] = move.id
           box.value = move.on
           box.active = not move.disabled and not busy
           local what = ("%s: %s"):format(move.label, plan_lib.brief(move))
-          text.text = fit(what, 44)
+          text.text = fit(what, 44 - (touched and 4 or 0) - 2 * most_dots)
           text.style = move.on and "normal" or "disabled"
-          text.tooltip = table.concat({ plan_lib.describe(move), move.reason, move.rule }, "\n")
+          text.tooltip =
+            table.concat({ plan_lib.describe(move), move.reason, move.rule, move.note }, "\n")
+          if move.proposal then
+            reset.tooltip = "Go back to what I proposed: "
+              .. plan_lib.brief(move.proposal)
+              .. ".\nThe song changes when you press Apply."
+          elseif move.kind == "yours" then
+            reset.tooltip = "Take this out. It is not a part of my proposal.\n"
+              .. "The song changes when you press Apply."
+          else
+            reset.tooltip = "Go back to what I proposed.\nThe song changes when you press Apply."
+          end
         else
-          text.text, text.tooltip = "", ""
+          text.tooltip = ""
         end
       end
       local move_bar = views.move_scroll
@@ -657,9 +843,19 @@ function M.build(app)
         reasons[#reasons + 1] = nothing
       end
       for _, move in ipairs(listed) do
-        if move.on then
+        if move.removed then
+          reasons[#reasons + 1] = ("%s: You removed this in Renoise. Tick it to put it back."):format(
+            move.label
+          )
+        elseif move.on then
           local why_move = move.evidence or move.reason
-          if move.evidence and move.note then
+          if move.kind == "yours" then
+            why_move = move.reason
+          elseif move.hand and move.proposal then
+            why_move = ("You set this in Renoise. My proposal was to %s."):format(
+              plan_lib.brief(move.proposal)
+            )
+          elseif move.evidence and move.note then
             why_move = move.note .. " " .. move.evidence
           elseif move.note then
             why_move = move.reason .. " " .. move.note
@@ -731,6 +927,9 @@ function M.build(app)
   -- is enough.
   local TICK_MS = 55
   local ticks = 0
+  -- About twice a second, look for changes that the user made in Renoise.
+  local SYNC_TICKS = 9
+  local can_sync = true
   local animate ---@type fun()
   ---@return boolean go_on
   local function frame()
@@ -745,6 +944,13 @@ function M.build(app)
       return false
     end
     face.time = face.time + TICK_MS / 1000
+    if can_sync and mine and not S.busy and ticks % SYNC_TICKS == 0 then
+      local ok, problem = pcall(session.sync)
+      if not ok then
+        can_sync = false -- an error on every tick helps nobody
+        app.log_sink("error", "looking at the song failed: " .. tostring(problem))
+      end
+    end
     if S.busy then
       face.view:update()
       board.time = face.time

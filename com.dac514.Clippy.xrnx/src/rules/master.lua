@@ -22,6 +22,10 @@ M.targets = {
 }
 
 M.CEILING_DB = -1
+M.LOWEST_CEILING_DB = -6
+-- What Check lets pass before it corrects: this tool's own readings.
+M.LOUDNESS_SLACK_DB = 0.5
+M.PEAK_SLACK_DB = 0.3
 M.MAX_BOOST_DB = 12
 M.MAX_TRIM_DB = -12
 M.DC_LIMIT = 0.005
@@ -41,7 +45,48 @@ end
 ---@field target_lufs number
 ---@field ceiling_db number?
 ---@field correction number? dB added to the boost by the before and after check
+---@field fader_db number? the master's own fader. Renoise applies it after all devices.
+---@field overshoot number? dB that Check still found over the ceiling
 ---@field reference boolean? true when the target comes from a reference track
+
+---Where the limiter must stop, so that the peaks end under the ceiling. A fader
+---above 0 dB makes the sound louder again after the limiter, and so does
+---a device of the user behind it. Only Check can measure the second one.
+---@param ceiling number
+---@param opts MasterOptions
+---@return number ceiling_db
+---@return string? why Set when it is lower than the ceiling.
+local function limiter_stop(ceiling, opts)
+  local fader = math.max(0, opts.fader_db or 0)
+  local overshoot = math.max(0, opts.overshoot or 0)
+  local why = {}
+  if fader >= 0.05 then
+    why[#why + 1] = ("your master fader adds %.1f dB after it"):format(fader)
+  end
+  if overshoot >= 0.05 then
+    why[#why + 1] = ("Check found the peaks %.1f dB too high"):format(overshoot)
+  end
+  if #why == 0 then
+    return ceiling
+  end
+  return math.max(M.LOWEST_CEILING_DB, ceiling - fader - overshoot),
+    ("I set the limiter lower, because %s."):format(table.concat(why, " and "))
+end
+
+---What the next pass of Check has to correct on the master.
+---@param m Measurement The master with Clippy's devices.
+---@param target_lufs number
+---@param may { level: boolean, limiter: boolean } What Clippy may change. The rest is the user's.
+---@return number louder dB that are missing to the target, 0 when it is close enough.
+---@return number over dB that the peaks are over the ceiling, 0 when they are not.
+function M.miss(m, target_lufs, may)
+  if m.silent then
+    return 0, 0
+  end
+  local louder, over = target_lufs - m.lufs, m.peak_db - M.CEILING_DB
+  return (may.level and math.abs(louder) > M.LOUDNESS_SLACK_DB) and louder or 0,
+    (may.limiter and over > M.PEAK_SLACK_DB) and over or 0
+end
 
 ---The master moves that come from a measurement of the whole mix.
 ---@param m Measurement? nil before Listen
@@ -95,6 +140,10 @@ function M.moves(m, opts)
   if m.clipped > 0 then
     limiter_evidence = ("The master clips: %d samples are at full scale."):format(m.clipped)
   end
+  local stop, why = limiter_stop(ceiling, opts)
+  if why then
+    limiter_evidence = why .. " " .. limiter_evidence
+  end
   if wanted < -0.5 then
     moves[#moves + 1] = {
       id = "trim",
@@ -113,7 +162,7 @@ function M.moves(m, opts)
     kind = "fault",
     device = "maximizer",
     boost_db = math.max(0, math.min(M.MAX_BOOST_DB, wanted)),
-    ceiling_db = ceiling,
+    ceiling_db = stop,
     on = true,
     label = "Loudness",
     rule = M.section,

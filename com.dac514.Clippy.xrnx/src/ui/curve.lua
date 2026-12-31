@@ -2,6 +2,9 @@
   The picture of one track's plan: the measured spectrum before and after, the
   reference (on the master), and the EQ curve that the active moves add up to.
 
+  When the user changed the EQ, the curve shows their settings, and Clippy's
+  proposal stays as a thin dashed line.
+
   The spectrum and the EQ curve share the frequency axis and have their own
   level axes: the spectrum fills the height, and the EQ curve is drawn around
   the middle line with +/- 12 dB to the edges.
@@ -28,6 +31,7 @@ local COLOR = {
   reference = { 240, 190, 80, 210 },
   eq_line = { 255, 150, 60, 255 },
   eq_fill = { 255, 150, 60, 45 },
+  proposal = { 255, 190, 130, 150 },
   marker = { 255, 220, 180, 255 },
 }
 M.COLOR = COLOR
@@ -37,12 +41,26 @@ M.COLOR = COLOR
 ---@field after Measurement?
 ---@field reference Measurement?
 ---@field moves Move[] Active moves of the track.
+---@field proposal Move[]? What Clippy proposes, when the user changed that.
 
 ---@class CurveView
 ---@field view renoise.Views.View
 ---@field canvas renoise.Views.Canvas
 ---@field data CurveData
 ---@field show fun(message: string?) Redraw. The legend names only what is drawn.
+
+---The moves that have a curve.
+---@param moves Move[]
+---@return Move[]
+local function filters_of(moves)
+  local filters = {}
+  for _, move in ipairs(moves) do
+    if (move.device == "eq" or move.device == "filter") and move.shape ~= "other" then
+      filters[#filters + 1] = move
+    end
+  end
+  return filters
+end
 
 ---@param freq number
 ---@return number x
@@ -151,22 +169,30 @@ function M.new(vb, id)
     end
 
     -- The EQ curve of the active moves.
-    local filters = {}
-    for _, move in ipairs(data.moves) do
-      if move.device == "eq" or move.device == "filter" then
-        filters[#filters + 1] = move
+    local filters = filters_of(data.moves)
+    local freqs = {}
+    for i = 1, CURVE_POINTS do
+      freqs[i] = LOW_HZ * (HIGH_HZ / LOW_HZ) ^ ((i - 1) / (CURVE_POINTS - 1))
+    end
+    local half = h / 2 - 6
+    local function y_gain(db)
+      return middle - math.max(-EQ_RANGE_DB, math.min(EQ_RANGE_DB, db)) / EQ_RANGE_DB * half
+    end
+    if data.proposal then
+      local gains = biquad.curve(filters_of(data.proposal), freqs)
+      ctx:begin_path()
+      ctx:move_to(x_of(freqs[1]), y_gain(gains[1]))
+      for i = 2, CURVE_POINTS do
+        ctx:line_to(x_of(freqs[i]), y_gain(gains[i]))
       end
+      ctx.stroke_color = COLOR.proposal
+      ctx.line_width = 1.2
+      ctx:set_line_dash { 4, 3 }
+      ctx:stroke()
+      ctx:set_line_dash {}
     end
     if #filters > 0 then
-      local freqs = {}
-      for i = 1, CURVE_POINTS do
-        freqs[i] = LOW_HZ * (HIGH_HZ / LOW_HZ) ^ ((i - 1) / (CURVE_POINTS - 1))
-      end
       local gains = biquad.curve(filters, freqs)
-      local half = h / 2 - 6
-      local function y_gain(db)
-        return middle - math.max(-EQ_RANGE_DB, math.min(EQ_RANGE_DB, db)) / EQ_RANGE_DB * half
-      end
       ctx:begin_path()
       ctx:move_to(0, middle)
       for i = 1, CURVE_POINTS do
@@ -218,6 +244,7 @@ function M.new(vb, id)
     { "before", COLOR.before_line },
     { "after", COLOR.after_line },
     { "reference", COLOR.reference },
+    { "my proposal", COLOR.proposal },
     { "my EQ", COLOR.eq_line },
   } do
     legend[i] = vb:text {
@@ -249,20 +276,24 @@ function M.new(vb, id)
       legend[2],
       legend[3],
       legend[4],
+      legend[5],
       message,
     },
   }
 
   function self.show(text)
     local data = self.data
-    local has_filter = false
-    for _, move in ipairs(data.moves) do
-      has_filter = has_filter or move.device == "eq" or move.device == "filter"
+    local has_filter = #filters_of(data.moves) > 0
+    local name = data.proposal and "your EQ" or "my EQ"
+    if legend[5].text ~= name then
+      legend[5].width = 4 -- a text view only grows
+      legend[5].text = name
     end
     local wanted = {
       data.before ~= nil and not data.before.silent,
       data.after ~= nil and not data.after.silent,
       data.reference ~= nil and data.before ~= nil,
+      data.proposal ~= nil,
       has_filter,
     }
     -- The words sit in the top right corner, the last one at the edge.

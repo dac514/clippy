@@ -103,7 +103,7 @@ do
     findings = {},
     moves = 0,
     tracks = 0,
-    asking = { name = "Track 08", role = "Bass", more = 0 },
+    unsure = { { name = "Track 08", role = "Bass" } },
     notes = { "A note." },
   }
   t.eq(mood, "asking", "plan: a weak role guess makes it ask")
@@ -119,17 +119,16 @@ do
     findings = {},
     moves = 0,
     tracks = 0,
-    asking = { name = "Track 08", role = "Bass", more = 2 },
-    unknown = 11,
+    unsure = { { name = "Track 07" }, { name = "Track 08", role = "Bass" }, { name = "Track 09" } },
     notes = {},
   }
   t.eq(mood, "asking", "plan: guesses make it ask")
   t.check(
-    text:find "not sure what 14 tracks are" ~= nil,
+    text:find "not sure what 3 tracks are" ~= nil,
     "plan: guesses and unknown tracks are counted"
   )
   t.check(text:find "general rules" ~= nil, "plan: they get the general rules")
-  t.check(text:find "question mark shows my guess" ~= nil, "plan: and the guesses are pointed out")
+  t.check(text:find "yellow question mark" ~= nil, "plan: and the plan marks each of them")
   t.check(text:find "Track 08" == nil, "plan: no single track is named")
 
   mood, text = lines.plan {
@@ -138,12 +137,11 @@ do
     findings = {},
     moves = 0,
     tracks = 0,
-    unknown = 1,
+    unsure = { { name = "Track 07" } },
     notes = {},
   }
   t.eq(mood, "happy", "plan: an unknown track is not a question")
-  t.check(text:find "what one track is" ~= nil, "plan: one unknown track is singular")
-  t.check(text:find "question mark" == nil, "plan: without a guess there is no question mark")
+  t.check(text:find "could not tell what Track 07 is" ~= nil, "plan: one unknown track is named")
 
   -- Which part of the song was listened to.
   t.eq(lines.heard("song", 1, 62, 62), nil, "heard: the whole song needs no sentence")
@@ -169,10 +167,25 @@ do
   }
   t.check(text:find "^I listened to the busiest part" ~= nil, "plan: it starts with what was heard")
 
-  mood, text = lines.complaint("Muddy", "Cut around 300 Hz.", 0)
+  local function complaint(added, removed, tracks)
+    return lines.complaint(
+      "Muddy",
+      "Cut around 300 Hz.",
+      { added = added, removed = removed, tracks = tracks }
+    )
+  end
+  mood, text = complaint(0, 0, {})
   t.eq(mood, "sorry", "complaint: nothing to add")
-  mood, text = lines.complaint("Muddy", "Cut around 300 Hz.", 1)
-  t.check(text:find "I added 1 change to the plan" ~= nil, "complaint: one change is singular")
+  mood, text = complaint(1, 0, { "Kick" })
+  t.check(text:find "I added 1 change on Kick%." ~= nil, "complaint: one change is singular")
+  mood, text = complaint(3, 0, { "Kick", "Bass", "Gtr" })
+  t.check(text:find "3 changes on Kick, Bass and Gtr%." ~= nil, "complaint: the tracks are named")
+  mood, text = complaint(6, 0, { "A", "B", "C", "D", "E", "F" })
+  t.check(text:find "on A, B, C and 3 more%." ~= nil, "complaint: but not all of many")
+  mood, text = complaint(0, 2, { "Kick", "Bass" })
+  t.check(text:find "I took out 2 changes on Kick and Bass" ~= nil, "complaint: a boost went out")
+  mood, text = complaint(0, 0, { "Kick" })
+  t.check(text:find "does that already on Kick" ~= nil, "complaint: the plan had it")
   t.check(text:lower():find "gist" == nil, "complaint: names no outside source")
 
   mood, text = lines.checked {
@@ -180,7 +193,7 @@ do
     peak = -1.0,
     clipped = 0,
     target = -14,
-    ceiling = -1,
+    limiter = "mine",
     lines = { "Kick, 323 Hz: planned -6.0 dB, measured -5.3 dB." },
     adjusting = false,
   }
@@ -189,22 +202,46 @@ do
     text:find "on target" ~= nil and text:find "measured %-5.3 dB" ~= nil,
     "checked: reports the numbers"
   )
-  mood = lines.checked {
+  mood, text = lines.checked {
     lufs = -9,
     peak = 0,
+    over = 1,
     clipped = 12,
     target = -14,
-    ceiling = -1,
+    limiter = "off",
     lines = {},
     adjusting = false,
   }
-  t.eq(mood, "clipped", "checked: over the ceiling")
+  t.eq(mood, "clipped", "checked: the red face is for a master that clips")
+  t.check(text:find "Tick it on the master" ~= nil, "checked: and it says what to do")
+  local function too_high(limiter, adjusting)
+    return lines.checked {
+      lufs = -14,
+      peak = -0.1,
+      over = 0.9,
+      clipped = 0,
+      target = -14,
+      limiter = limiter,
+      lines = {},
+      adjusting = adjusting,
+    }
+  end
+  mood, text = too_high("mine", false)
+  t.eq(mood, "idle", "checked: high peaks without clipping are no alarm")
+  t.check(text:find "0.9 dB higher than I want" ~= nil, "checked: they are named")
+  t.check(text:find "after my limiter" ~= nil, "checked: with the cause")
+  t.check(text:find "on target" == nil, "checked: and it is not called on target")
+  mood, text = too_high("yours", false)
+  t.check(text:find "You set the limiter yourself" ~= nil, "checked: the user's limiter stays")
+  mood, text = too_high("mine", true)
+  t.eq(mood, "listening", "checked: high peaks are corrected in another pass")
+  t.check(text:find "after my limiter" == nil, "checked: no advice while Clippy still works on it")
   mood = lines.checked {
     lufs = -17,
     peak = -3,
     clipped = 0,
     target = -14,
-    ceiling = -1,
+    limiter = "mine",
     lines = {},
     adjusting = true,
   }
@@ -214,7 +251,7 @@ do
     peak = -6,
     clipped = 0,
     target = -14,
-    ceiling = -1,
+    limiter = "mine",
     lines = {},
     adjusting = false,
     stuck = true,
@@ -222,8 +259,15 @@ do
   t.check(text:find "cannot get closer" ~= nil, "checked: says when the limiter is at its limit")
   t.check(text:find "The target is %-14.0 LUFS" ~= nil, "checked: and still names the target")
 
-  mood, text =
-    lines.applied { inserted = 2, updated = 1, removed = 0, tracks = 2, dropped = 1, corrected = 0 }
+  mood, text = lines.applied {
+    inserted = 2,
+    updated = 1,
+    removed = 0,
+    devices = 3,
+    tracks = 2,
+    dropped = 1,
+    corrected = 0,
+  }
   t.eq(mood, "happy", "applied: happy")
   t.check(
     text:find "3 devices of mine are on 2 tracks" ~= nil,

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Draw the cover and the thumbnail that renoise.com shows for Clippy.
+"""Draw the cover and the thumbnail that renoise.com shows for Clippy, and the
+icons of the dialog.
 
 Run it from the repository root: `python3 art/make_art.py`. It writes
 art/cover.svg and art/thumbnail.svg, and renders them to cover.png (600x350)
 and thumbnail.png (120x45) in the tool folder. The sizes come from
-docs/publishing.md.
+docs/publishing.md. It renders art/undo.svg to the icon files in Icons/. With
+`icons` as its argument it draws only those.
 
 It needs ImageMagick with librsvg (`magick`). The text looks best with the
 Inter font installed. Without it, another sans-serif font is used.
@@ -14,6 +16,7 @@ show the same character.
 """
 import math
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -150,7 +153,43 @@ def thumbnail():
     return "\n".join(parts)
 
 
-def main():
+def undo():
+    """A round arrow that runs back, for "go back to what I proposed". It is white
+    on nothing: Renoise gives an icon the colour of its theme."""
+    cx = cy = 12
+    radius, start = 7.6, math.radians(205)
+    tip = polar(cx, cy, radius, start)
+    end = polar(cx, cy, radius, start + math.radians(285))
+    along = (math.sin(start), -math.cos(start))
+    out = (math.cos(start), math.sin(start))
+    head = [
+        (tip[0] + along[0] * 6.4, tip[1] + along[1] * 6.4),
+        (tip[0] + out[0] * 5.2, tip[1] + out[1] * 5.2),
+        (tip[0] - out[0] * 5.2, tip[1] - out[1] * 5.2),
+    ]
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">'
+        '<path d="M %.2f %.2f A %.2f %.2f 0 1 1 %.2f %.2f" fill="none" stroke="#fff"'
+        ' stroke-width="3" stroke-linecap="round"/>'
+        '<path d="M %s Z" fill="#fff"/></svg>'
+        % (*tip, radius, radius, *end, " L ".join("%.2f %.2f" % point for point in head))
+    )
+
+
+def icons():
+    """Icons/<Name>.png, and the large version that Renoise takes for a zoomed window."""
+    folder = BUNDLE / "Icons"
+    folder.mkdir(exist_ok=True)
+    source = ART / "undo.svg"
+    source.write_text(undo() + "\n")
+    for suffix, size in (("", 14), ("@4x", 56)):
+        target = folder / ("ClippyUndo%s.png" % suffix)
+        subprocess.run(["magick", "-background", "none", "-density", "1200", str(source),
+                        "-resize", "%dx%d!" % (size, size), "-strip", str(target)], check=True)
+        print("wrote", target.relative_to(ROOT))
+
+
+def pictures():
     for name, svg, size in (("cover", cover(), "600x350"), ("thumbnail", thumbnail(), "120x45")):
         source = ART / (name + ".svg")
         source.write_text(svg + "\n")
@@ -161,4 +200,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    icons()
+    if sys.argv[1:] != ["icons"]:
+        pictures()

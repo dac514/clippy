@@ -5,6 +5,7 @@
 ]]
 
 local t = require "tests.helper"
+local fake = require "tests.fake"
 local rulebook = require "src.rules.mix"
 local master = require "src.rules.master"
 local roles = require "src.roles"
@@ -154,6 +155,23 @@ do
   t.eq(guesses[7].role, "master", "guess: master")
   t.eq(guesses[8].role, "reverb", "guess: a send with a reverb")
   t.eq(guesses[9].role, "send", "guess: a plain send")
+
+  -- What Clippy asks about: only tracks that it heard and that nobody settled.
+  local unsure = roles.unsure(info, guesses, {}, { [5] = low, [6] = low })
+  t.eq(#unsure, 2, "unsure: the guess and the unknown track")
+  t.eq(unsure[1].guess, "bass", "unsure: the first has a guess")
+  t.eq(unsure[2].guess, nil, "unsure: the second has none")
+  t.eq(
+    #roles.unsure(info, guesses, { [6] = "other" }, { [5] = low, [6] = low }),
+    1,
+    "unsure: settled"
+  )
+  t.eq(
+    #roles.unsure(info, guesses, {}, { [5] = low, [6] = measure.silence() }),
+    1,
+    "unsure: silent"
+  )
+  t.eq(#roles.unsure(info, guesses, {}, nil), 0, "unsure: nothing before Listen")
 
   -- A group of tracks without names: the spectrum only gives weak guesses,
   -- and weak guesses must not turn the group into a drum group.
@@ -575,6 +593,42 @@ do
   t.check(maybe(moves, "dc") ~= nil, "master: DC offset is removed")
   moves = master.moves(spectrum(nil, { lufs = -20 }), { target_lufs = -14, correction = 1.5 })
   near(find(moves, "loudness").boost_db, 7.5, 0.01, "master: the check can correct the boost")
+
+  -- The master fader comes after the limiter.
+  local plain = spectrum(nil, { lufs = -16 })
+  local function limiter(opts)
+    opts.target_lufs = -14
+    return find(master.moves(plain, opts), "loudness")
+  end
+  near(limiter({}).ceiling_db, -1, 0.001, "fader: at 0 dB the limiter stops at the ceiling")
+  local lower = limiter { fader_db = 0.931 }
+  near(lower.ceiling_db, -1.931, 0.001, "fader: above 0 dB the limiter stops lower")
+  t.check(lower.evidence:find "fader adds 0.9 dB" ~= nil, "fader: and the plan says why")
+  near(limiter({ fader_db = -4 }).ceiling_db, -1, 0.001, "fader: below 0 dB nothing changes")
+  lower = limiter { fader_db = 0.5, overshoot = 1.2 }
+  near(lower.ceiling_db, -2.7, 0.001, "fader: what Check found comes on top")
+  t.check(lower.evidence:find "1.2 dB too high" ~= nil, "fader: and is named")
+  near(limiter({ overshoot = 40 }).ceiling_db, -6, 0.001, "fader: the limiter has a lowest stop")
+  local info = { bpm = 120, tracks = { track(1, "Mst", "master") } }
+  info.tracks[1].fader_db = 2
+  local built = planner.build(info, { roles = { "master" }, measurements = { plain } })
+  near(find(tp(built, 1).moves, "loudness").ceiling_db, -3, 0.001, "fader: the planner reads it")
+
+  -- What Check corrects.
+  local all = { level = true, limiter = true }
+  local function miss(lufs, peak, may)
+    local louder, over =
+      master.miss(spectrum(nil, { lufs = lufs, peak_db = peak }), -14, may or all)
+    return ("%.1f %.1f"):format(louder, over)
+  end
+  t.eq(miss(-14.3, -0.9), "0.0 0.0", "check: close enough is left alone")
+  t.eq(miss(-14.0, -0.1), "0.0 0.9", "check: peaks over the ceiling are corrected")
+  t.eq(miss(-16.0, -3.0), "2.0 0.0", "check: so is the loudness")
+  t.eq(miss(-10.0, 0), "-4.0 1.0", "check: and both at once")
+  t.eq(miss(-10, 0, { level = false, limiter = false }), "0.0 0.0", "check: not what the user set")
+  t.eq(miss(-10, 0, { level = false, limiter = true }), "0.0 1.0", "check: each on its own")
+  local silent = spectrum(nil, { lufs = -120, silent = true })
+  t.eq((master.miss(silent, -14, all)), 0, "check: silence has no level to correct")
   t.eq(master.target("loud").lufs, -9, "master: targets by id")
   t.eq(master.target("nonsense").lufs, -14, "master: an unknown target is the default")
 end
@@ -771,6 +825,121 @@ do
     loudness.evidence:find "reference" ~= nil,
     "match: the loudness target comes from the reference"
   )
+end
+
+-- Reading a device back -------------------------------------------------------
+
+do
+  ---@param move Move
+  ---@return DeviceSpec spec, table<integer, number> values
+  local function built(move)
+    local specs = devices.build {
+      track = 1,
+      name = "T",
+      type = "sequencer",
+      role = "other",
+      moves = { move },
+    }
+    t.eq(#specs, 1, "read: one move gives one device")
+    return specs[1], assert(fake.applied(specs[1]).values)
+  end
+  local cases = {
+    mv { id = "a", device = "filter", shape = "highpass", freq = 80 },
+    mv {
+      id = "b",
+      device = "compressor",
+      ratio = 4,
+      attack_ms = 30,
+      release_ms = 150,
+      threshold_db = -18,
+      makeup_db = 2.25,
+    },
+    mv { id = "c", device = "reverb", room = 0.15, wet_db = -18 },
+    mv { id = "d", device = "gainer", gain_db = -4 },
+    mv { id = "e", device = "maximizer", boost_db = 3.2, ceiling_db = -1 },
+    mv { id = "f", device = "stereo" },
+    mv { id = "g", device = "dc" },
+  }
+  for _, move in ipairs(cases) do
+    local spec, values = built(move)
+    t.eq(devices.MOVE_DEVICE[spec.key], move.device, "read: the key names the kind of move")
+    t.eq(devices.key_of(spec.name), spec.key, "read: the name gives the key")
+    local fields = devices.read(spec.key, values)
+    for field, value in pairs(fields) do
+      if type(value) == "number" then
+        near(value, move[field], 0.01, "read: " .. move.device .. " " .. field)
+      else
+        t.eq(value, move[field], "read: " .. move.device .. " " .. field)
+      end
+    end
+  end
+  local spec, values = built(cases[1])
+  values[1] = 0
+  t.eq(devices.read(spec.key, values).shape, "other", "read: a high-pass that became a low-pass")
+
+  local bell = mv { id = "h", device = "eq", shape = "bell", freq = 323, gain = -6, q = 3 }
+  _, values = built(bell)
+  local band = devices.read_band(values, 2)
+  t.eq(band.shape, "bell", "read: a bell")
+  near(band.freq, 323, 0.01, "read: its frequency")
+  near(band.gain, -6, 0.01, "read: its gain")
+  near(band.q, 3, 0.01, "read: its Q")
+  t.eq(devices.read_band(values, 1).shape, "low_shelf", "read: band 1 is a low shelf")
+  t.eq(devices.read_band(values, 10).shape, "high_shelf", "read: band 10 is a high shelf")
+end
+
+do -- Bands stay where they are.
+  local function gains(moves)
+    local spec = devices.build({
+      track = 1,
+      name = "T",
+      type = "sequencer",
+      role = "other",
+      moves = moves,
+    })[1]
+    local out = {}
+    for _, param in ipairs(spec.params) do
+      if param.index <= 10 then
+        out[#out + 1] = ("%g"):format(param.value)
+      end
+    end
+    return table.concat(out, " ")
+  end
+  local function bell(freq, gain, band)
+    return mv {
+      id = "b" .. freq,
+      device = "eq",
+      shape = "bell",
+      freq = freq,
+      gain = gain,
+      q = 1,
+      band = band,
+    }
+  end
+  t.eq(
+    gains { bell(900, 3), bell(200, -2) },
+    "0 -2 3 0 0 0 0 0 0 0",
+    "bands: in order of frequency"
+  )
+  t.eq(
+    gains { bell(900, 3, 2), bell(200, -2) },
+    "0 3 -2 0 0 0 0 0 0 0",
+    "bands: a move in the song keeps its band"
+  )
+  t.eq(
+    gains { bell(900, 3, 4), bell(200, -2, 4), bell(100, 1) },
+    "0 1 3 -2 0 0 0 0 0 0",
+    "bands: a band holds one move, and the other takes a free one"
+  )
+end
+
+do -- Which devices are Clippy's.
+  t.check(devices.is_owned "Clippy EQ", "owned: a name that Clippy gives")
+  t.check(not devices.is_owned "Clippy EQ (2)", "owned: a copy is the user's")
+  t.check(not devices.is_owned "Clippy", "owned: the mark alone is not enough")
+  local owned = devices.owned_in { "EQ 10", "Clippy EQ", "Clippy EQ", "Clippy Trim" }
+  t.check(not owned[1] and owned[2] and owned[4], "owned: Clippy's devices in a chain")
+  t.check(not owned[3], "owned: the second device with the same name is a copy")
 end
 
 t.done()

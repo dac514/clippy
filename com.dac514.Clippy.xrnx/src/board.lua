@@ -3,7 +3,8 @@
 
   The board has one row for each track. A row shows the track's chain of
   devices as blocks, in the order of the signal: the user's own devices, then
-  the devices that Clippy adds, keeps or removes, then the sends at the end.
+  the devices that Clippy adds, changes, keeps or removes, then the sends at
+  the end. A block is "keep" only when the song holds what the plan asks for.
   `src/ui/board.lua` draws the rows.
 ]]
 
@@ -13,13 +14,15 @@ local plan_lib = require "src.plan"
 local M = {}
 
 ---@class BoardBlock
----@field kind "yours"|"add"|"keep"|"remove"
+---@field kind "yours"|"add"|"change"|"keep"|"remove"
 ---@field key string? Clippy's device key ("hp", "eq", ...). It picks the block's picture.
 ---@field title string
 ---@field detail string What the device does. Empty for a block of one line.
 ---@field short string? The same in a few characters, for a crowded row.
 ---@field moves Move[]? The moves that the device carries out.
 ---@field off boolean? The device is in the song and switched off.
+---@field hand boolean? The device holds settings that the user made in Renoise.
+---@field problems string[]? Ids of the problems that asked for something in this block.
 
 ---@class BoardRow
 ---@field track integer Track index.
@@ -30,7 +33,8 @@ local M = {}
 ---@field to string Where the track's signal goes.
 ---@field blocks BoardBlock[]
 ---@field mine integer Clippy's devices on the track after Apply.
----@field pending integer Blocks that Apply would add or remove.
+---@field pending integer Blocks that Apply would add, change or remove.
+---@field soloed boolean
 
 ---@param n integer
 ---@param one string
@@ -46,10 +50,14 @@ end
 ---@return string short The same in a few characters, for a crowded row.
 function M.detail(spec)
   local first = spec.moves[1]
-  if spec.key == "hp" then
+  if first.shape == "other" then
+    return "set by you", "set by you"
+  elseif spec.key == "hp" then
     local freq = 0
     for _, move in ipairs(spec.moves) do
-      freq = math.max(freq, move.freq or 0)
+      if move.hand or not first.hand then
+        freq = math.max(freq, move.freq or 0)
+      end
     end
     return "cut everything below " .. plan_lib.hz(freq), "below " .. plan_lib.hz(freq)
   elseif spec.key == "eq" then
@@ -108,19 +116,6 @@ function M.detail(spec)
   return "", ""
 end
 
----The device key for each name that Clippy gives its devices.
----@type table<string, string>
-local KEYS = {
-  ["DC filter"] = "dc",
-  ["High-pass"] = "hp",
-  EQ = "eq",
-  Compressor = "comp",
-  Mono = "mono",
-  Room = "room",
-  Trim = "trim",
-  Limiter = "max",
-}
-
 ---@param device SongDevice
 ---@return boolean
 local function is_send(device)
@@ -151,33 +146,40 @@ end
 ---they show the chain as it is now.
 ---@param track SongTrack
 ---@param track_plan TrackPlan?
+---@param written table<string, WrittenDevice>? What the last Apply put on the track, by device name.
 ---@return BoardBlock[]
-function M.blocks(track, track_plan)
+function M.blocks(track, track_plan, written)
   local specs = track_plan and devices.build(track_plan) or {}
   local wanted = {} ---@type table<string, boolean>
   for _, spec in ipairs(specs) do
     wanted[spec.name] = true
   end
-  -- The user's devices. Sends at the very end stay behind Clippy's devices.
+  -- The user's devices. Sends at the very end stay behind Clippy's devices, and so
+  -- does everything that the user put behind them.
   local head, tail = {}, {} ---@type SongDevice[], SongDevice[]
   local present = {} ---@type table<string, SongDevice>
   local removed = {} ---@type SongDevice[]
   local owned = {} ---@type SongDevice[]
+  local function not_at_the_end()
+    for _, send in ipairs(tail) do
+      head[#head + 1] = send
+    end
+    tail = {}
+  end
   for _, device in ipairs(track.devices) do
     if device.owned then
+      if #owned == 0 then
+        not_at_the_end()
+      end
       present[device.display_name] = device
       if not wanted[device.display_name] then
         removed[#removed + 1] = device
       end
       owned[#owned + 1] = device
-    elseif is_send(device) then
+    elseif is_send(device) or #owned > 0 then
       tail[#tail + 1] = device
     else
-      -- A send in the middle of the chain is not at the end.
-      for _, send in ipairs(tail) do
-        head[#head + 1] = send
-      end
-      tail = {}
+      not_at_the_end() -- a send in the middle of the chain
       head[#head + 1] = device
     end
   end
@@ -187,8 +189,13 @@ function M.blocks(track, track_plan)
   if not track_plan then
     for _, device in ipairs(owned) do
       local title = device.display_name:sub(#devices.MARK + 1)
-      blocks[#blocks + 1] =
-        { kind = "keep", key = KEYS[title], title = title, detail = "", off = not device.active }
+      blocks[#blocks + 1] = {
+        kind = "keep",
+        key = devices.key_of(device.display_name),
+        title = title,
+        detail = "",
+        off = not device.active,
+      }
     end
     blocks[#blocks + 1] = yours(tail)
     return blocks
@@ -196,8 +203,24 @@ function M.blocks(track, track_plan)
   for _, spec in ipairs(specs) do
     local device = present[spec.name]
     local long, short = M.detail(spec)
+    local kind = "add"
+    if device then
+      kind = devices.same(spec, device, (written or {})[spec.name]) and "keep" or "change"
+    end
+    local hand, problems, seen = false, {}, {}
+    for _, move in ipairs(spec.moves) do
+      hand = hand or move.hand == true
+      for _, problem in ipairs(move.problems or {}) do
+        if not seen[problem] then
+          seen[problem] = true
+          problems[#problems + 1] = problem
+        end
+      end
+    end
     blocks[#blocks + 1] = {
-      kind = device and "keep" or "add",
+      kind = kind,
+      hand = hand,
+      problems = problems,
       key = spec.key,
       title = spec.name:sub(#devices.MARK + 1),
       detail = long,
@@ -222,8 +245,9 @@ end
 ---@param info SongInfo
 ---@param plan Plan?
 ---@param role_of (fun(index: integer): string)? Default: the role in the plan.
+---@param written Written? What the last Apply put into the song.
 ---@return BoardRow[]
-function M.rows(info, plan, role_of)
+function M.rows(info, plan, role_of, written)
   local ordered = {} ---@type SongTrack[]
   for _, wanted_type in ipairs { "tracks", "send", "master" } do
     for _, track in ipairs(info.tracks) do
@@ -250,21 +274,58 @@ function M.rows(info, plan, role_of)
       role = role_of and role_of(track.index) or (track_plan and track_plan.role) or "other",
       depth = track.depth,
       to = to,
-      blocks = M.blocks(track, track_plan),
+      blocks = M.blocks(track, track_plan, (written or {})[track.index]),
       mine = 0,
       pending = 0,
+      soloed = track.soloed == true,
     }
     for _, block in ipairs(row.blocks) do
-      if block.kind == "add" or block.kind == "keep" then
+      if block.kind ~= "yours" and block.kind ~= "remove" then
         row.mine = row.mine + 1
       end
-      if block.kind == "add" or block.kind == "remove" then
+      if block.kind ~= "yours" and block.kind ~= "keep" then
         row.pending = row.pending + 1
       end
     end
     rows[#rows + 1] = row
   end
   return rows
+end
+
+---The tracks that a problem changed something on, in the order of the rows.
+---@param rows BoardRow[]
+---@param plan Plan
+---@param problem string Problem id.
+---@return BoardRow[]
+function M.touched(rows, plan, problem)
+  local out = {}
+  for _, row in ipairs(rows) do
+    local track_plan = plan_lib.find(plan, row.track)
+    for _, move in ipairs(track_plan and track_plan.moves or {}) do
+      local here = false
+      for _, id in ipairs(move.problems or {}) do
+        here = here or id == problem
+      end
+      -- A problem can also take a change out, which leaves it disabled.
+      if here and (move.on or move.disabled) then
+        out[#out + 1] = row
+        break
+      end
+    end
+  end
+  return out
+end
+
+---True when Apply would change the song.
+---@param rows BoardRow[]
+---@return boolean
+function M.pending(rows)
+  for _, row in ipairs(rows) do
+    if row.pending > 0 then
+      return true
+    end
+  end
+  return false
 end
 
 return M
