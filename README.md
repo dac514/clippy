@@ -115,7 +115,7 @@ just package        # dist/com.dac514.Clippy.xrnx, ready to share
 - It can prove faults. It cannot judge taste, and it cannot fix an arrangement.
 - Renoise freezes for a moment around every render, so the dialog stalls between two tracks
   while Clippy listens.
-- It was built and tested on Linux. Windows and macOS should work, but nobody has tried.
+- It was built and tested on Linux.
 
 The user guide lists the rest.
 
