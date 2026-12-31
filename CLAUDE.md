@@ -5,10 +5,15 @@ command-line tooling to format, type-check, install, reload and inspect it while
 
 ## What you are working on
 
-- The tool is the single `*.xrnx/` folder in the repo root
-  (`com.example.MyTool.xrnx/` until `just init` renames it). Everything else is tooling.
-- Lua dialect: **LuaJIT** = Lua 5.1 syntax (`unpack`, `loadstring`, `setfenv`;
-  `bit` is built in; no `goto`, no `//`, no integer subtype).
+- The tool is **Clippy**, a mix and master assistant. It is the single `*.xrnx/` folder in
+  the repo root (`com.dac514.Clippy.xrnx/`). Everything else is tooling. Read "How Clippy
+  works" below before changing it.
+- Clippy applies a rule book of mixing and mastering tips, plus loudness rules, to a song
+  that it measures first. When the task is to change or add a rule, read `docs/rules.md`
+  and follow "Changing the rules" below. Such a task rarely needs more than the two rule
+  files and a test.
+- Lua dialect: **LuaJIT**, which is Lua 5.1 syntax. It has `unpack`, `loadstring` and
+  `setfenv`, and `bit` is built in. It has no `goto`, no `//` and no integer subtype.
 - Renoise API version **6.2** (Renoise 3.5). The API reference is vendored in
   `definitions/library/` and the guides in `docs/renoise/`. Prefer those over memory.
 - Renoise must be running, with the tool installed, for every command that talks
@@ -18,7 +23,7 @@ command-line tooling to format, type-check, install, reload and inspect it while
 
 All recipes wrap `python3 scripts/renoise.py <cmd>` (stdlib only), so the same
 things work without `just`. `renoise.py` prints `ok ...` or `error ...` on the
-first line; exit codes: 0 ok, 1 remote/Lua error, 2 usage, 3 cannot connect,
+first line. Its exit codes are 0 ok, 1 remote or Lua error, 2 usage, 3 cannot connect,
 4 timeout, 5 unsupported on this platform. `--json` gives one JSON object.
 
 | command | what it does |
@@ -46,9 +51,17 @@ first line; exit codes: 0 ok, 1 remote/Lua error, 2 usage, 3 cannot connect,
 2. `just check`, and `just test` when a pure module or a test changed. Fix everything they report before reloading.
 3. `just reload`. `just reload-soft` is faster for `src/`-only edits, within the limits in the table.
 4. Verify inside the running Renoise: `just eval 'APP.show_dialog()'`, `just views`,
-   `just eval 'dev.set("greeting", "x")'`, `just log`, `just screenshot`. Do not report a GUI
-   change as working until `views` (and, for layout, a screenshot) shows it.
-5. `just check` again, then commit.
+   `just eval 'dev.set("move_1_on", false)'`, `just log`, `just screenshot`. Do not report a GUI
+   change as working until `views` (and, for layout, a screenshot) shows it. Every action of
+   the dialog is also a function of `APP.session`, for example
+   `just eval 'return APP.session.listen()'`.
+5. Test a change of the dialog or of Listen on songs of different sizes, not on one song.
+   The demo songs in `/usr/local/share/renoise-3.5.5/Library/Songs/` cover the cases.
+   "Sunjammer - I Understand Now" has one track. "Phobium - Abrupt" has 18 tracks with groups
+   and sends. "Slujr - No Limitations" has 33 tracks in groups four levels deep. Also
+   try a very long track name and a name with accents. Compare the per-track numbers:
+   tracks that all measure the same were not soloed.
+6. `just check` again, then commit.
 
 Eval helpers available as the global `dev`: `dev.dialog([name])`, `dev.view(id)`,
 `dev.set(id, value)` (assigning `.value` fires the control's notifier, the only way to
@@ -75,6 +88,9 @@ Never rename this project's own `<Id>.xrnx` folder or ids.
 CLAUDE.md, README.md          this file; human quick start
 docs/setup.md                 setting up a fresh machine
 docs/publishing.md            the renoise.com rules
+docs/rules.md                 how to change or add a rule: the format, recipes, how to check
+docs/images/                  the screenshots in README.md
+art/                          make_art.py draws cover.png and thumbnail.png into the bundle
 UPGRADING.md                  later kit fixes for projects made from an older ReSlop
 justfile                      task runner (python3 on POSIX/WSL, python on Windows)
 scripts/renoise.py            the CLI behind every recipe, plus paths, uninstall and sync
@@ -85,27 +101,91 @@ docs/renoise/                 vendored xrnx guide pages (start/, guide/)
 .github/workflows/ci.yml      stylua --check, lua-language-server --check, unit tests, package
 .github/workflows/release.yml tag v* -> GitHub release with the .xrnx attached
 <Id>.xrnx/manifest.xml        Id, Version, ApiVersion (rules under Hard constraints)
-<Id>.xrnx/cover.png           optional renoise.com cover (600x350), with thumbnail.png (120x45)
+<Id>.xrnx/cover.png           the renoise.com cover (600x350), with thumbnail.png (120x45); made from art/
 <Id>.xrnx/main.lua            thin entry: package.path, preferences, APP = require "src.app", APP.start(), dev bridge
 <Id>.xrnx/src/app.lua         App.start/stop, App.reg (menu/key/notifier/timer), App.register_dialog, App.guard, App.defer
-<Id>.xrnx/src/ui.lua          ViewBuilder dialog; returns (vb, root)
-<Id>.xrnx/src/labels.lua      pure Lua (no renoise.*): the dialog's label strings; the unit-tested example
+<Id>.xrnx/src/session.lua     the state and every action (listen, apply, check, take back); `APP.session`
+<Id>.xrnx/src/ui.lua          ViewBuilder dialog; returns (vb, root). src/ui/: the mascot, board and curve canvases
+<Id>.xrnx/src/song_reader.lua, listen.lua, apply.lua   the other modules that touch `renoise.*`
+<Id>.xrnx/src/rules/          pure: mix.lua (the mixing rule book as data), master.lua (loudness rules)
+<Id>.xrnx/src/dsp/            pure: wav.lua, fft.lua, measure.lua, biquad.lua, match.lua
+<Id>.xrnx/src/planner.lua, plan.lua, devices.lua, roles.lua   pure: from rules to a plan
+<Id>.xrnx/src/flow.lua, board.lua, lines.lua, mascot_shape.lua, text.lua   pure: what the dialog shows
+<Id>.xrnx/src/window.lua      pure: the busiest stretch of a song, which Listen renders
 tests/helper.lua              test helpers for tests/*_test.lua
+tests/rules_test.lua          reads every rule and says in plain words what is missing or wrong
 <Id>.xrnx/dev/                dev bridge (bridge.lua, commands.lua, serialize.lua, home_port.lua); never shipped
+<Id>.xrnx/dev/testsong.lua    builds a test song with known faults: `just eval 'return require("dev.testsong").build()'`
 ```
+
+## How Clippy works
+
+The flow is read, guess roles, listen, plan, show, apply, check. `README.md` has the map of
+modules. These rules hold the design together:
+
+- **One plan format** (`src/plan.lua`). The planner returns plain data. The dialog shows it,
+  `devices.lua` turns it into device specs, and `apply.lua` puts them into the song.
+- **Faults are measured, wishes are picked.** A fault move is on when a measurement proves
+  it. A wish move is off until the user picks it. A complaint switches on the rules that the
+  rule book lists for that problem. Without measurements the dialog shows no plan.
+- **A weak guess does not act.** Sometimes only the spectrum hints at what a track is. The
+  dialog then shows the guess with a question mark. The track gets the general rules until
+  the user sets its role (`session.role`, `session.guessed`).
+- **Ownership.** Clippy inserts and edits only devices whose display name starts with
+  `Clippy ` (`devices.MARK`). It never touches other devices. A second Apply updates in place.
+- **Take it back** restores the tool's own record of its devices, each at the place in the
+  chain that it had. It must not depend on Renoise's undo history.
+- **The tool stands alone.** Nothing that the user sees names an outside source for the
+  rules. `src/rules/mix.lua` is the mixing rule book and `src/rules/master.lua` holds the
+  loudness rules. Where a rule's number is this tool's own reading, a comment says so.
+- **The next step is always clear.** `src/flow.lua` turns the session state into a stage,
+  the steps of the header, a main action and at most three others. The dialog offers nothing
+  else as a button. New actions go there, with a test.
+- **The plan is a picture.** `src/board.lua` turns the song and the plan into rows of
+  blocks, and `src/ui/board.lua` draws them on one canvas with text views on top. Lists
+  that used to be rows of buttons (problems, wishes) are popups.
+- **What Listen renders.** By default it is the busiest stretch of the song
+  (`src/window.lua`). That is one run of positions in the sequence, about 30 seconds long,
+  in which the most different tracks play. It is one run because every separate render
+  stalls Renoise. Check renders the same positions as the Listen before it (`S.listened`).
+- **A problem has one clear scope.** Problems with the whole mix are picked at the top.
+  Problems with one track and the wishes are picked in that track's own list. There is no
+  free text input: without a language model it understood too little to be worth its place.
+- **Pitched and unpitched.** On drums a narrow spectral peak is a resonance. On anything
+  else it is usually a played note, so peak rules use a smoothed spectrum there.
+- **No double cuts.** A group or the master does not repeat a cut that a member gets.
+- After changing a device adapter, measure it: apply the move, run Check, and compare the
+  measured change with the plan. This is how the filter resonance bug was found.
+
+## Changing the rules
+
+`docs/rules.md` is the guide, for people and for you. Read it first. In short:
+
+1. The rules are data in `src/rules/mix.lua` (kinds of track, general rules, problems) and
+   `src/rules/master.lua` (loudness). Words that name a kind of track are in `src/roles.lua`.
+2. Decide whether the rule is a fault or a wish. A fault needs a measurement that proves
+   it. Anything that depends on taste is a wish.
+3. Change the data. Do not add a special case to `src/planner.lua` for one rule. If the
+   rule needs something that the format cannot say, extend the format, document the new
+   field in `docs/rules.md` and check it in `tests/rules_test.lua`.
+4. Run `just test`. `tests/rules_test.lua` reads every rule. For a new fault, add a case to
+   `tests/planner_test.lua` that feeds a spectrum with the fault and checks the move.
+5. Reload, build the test song, and run Listen, Apply and Check. For a fault, compare what
+   Check measured with what the rule planned.
+6. Keep the texts free of outside sources. The user reads `label` and `text` in the dialog.
 
 ## Hard constraints
 
-- Never hand-edit `definitions/` or `docs/renoise/`; run `just update-defs`
-  (it re-applies any local patches, which are listed in `definitions/UPSTREAM.md`).
+- Never hand-edit `definitions/` or `docs/renoise/`. Run `just update-defs`, which also
+  applies the local patches again. `definitions/UPSTREAM.md` lists them.
 - `dev/` is development only: `src/` must never `require` anything from `dev.*`,
   and `package` strips it. `tests/` lives outside the bundle and is never shipped.
 - The bridge binds `127.0.0.1`. A non-loopback bind (`dev/bind`) requires the token in
-  `dev/.token`; `install` writes both on WSL.
-- Logic worth unit-testing goes in a pure module (like `src/labels.lua`): no `renoise.*`
+  `dev/.token`. `install` writes both on WSL.
+- Logic worth unit-testing goes in a pure module (like `src/planner.lua`): no `renoise.*`
   and no Renoise additions to the Lua stdlib (`table.find`, `oprint`, ...), because
   `just test` runs under plain LuaJIT where those do not exist. `src/app.lua` and
-  `src/ui.lua` are not testable that way; keep them thin and push logic into pure modules.
+  `src/ui.lua` are not testable that way, so keep them thin and push logic into pure modules.
   A test is `tests/<name>_test.lua`: `local t = require "tests.helper"`, then `t.eq`,
   `t.check`, `t.fails`, and `t.done()` last (it exits non-zero on failure).
 - `main.lua` stays thin and idempotent. Behaviour lives in `src/` behind
@@ -117,26 +197,26 @@ tests/helper.lua              test helpers for tests/*_test.lua
 - Always `require "src.x"` (the `src.` prefix is what the soft reload clears).
 - Never `local print = print` at module scope (the bridge hooks the global `print`).
 - Never block Renoise's main thread: no `client:receive()`, `client:close()` or
-  `server:wait()` inside socket callbacks, no busy loops; long jobs use coroutines
+  `server:wait()` inside socket callbacks, and no busy loops. Long jobs use coroutines
   (see `docs/renoise/guide/`) or `renoise.tool():add_timer`.
-- `renoise.song()` can be nil (no song) and changes on load/new; never cache it
+- `renoise.song()` can be nil (no song) and changes on load/new. Never cache it
   across documents. `App.close_dialogs` runs on `app_new_document_observable`.
 - Song list notifiers (`tracks_observable`, `instruments_observable`,
   `sequencer.pattern_sequence_observable`, `phrase_mappings_observable`) fire *during* the edit:
   the list is updated, dependents (pattern tracks, sequence, selection) are not, and they also
-  fire on undo/redo. Inside them never edit the song; observe the dependent object if it has an
-  observable, else `App.defer(fn)`. Demo: the tracks row in `src/ui.lua`.
-- ViewBuilder constructor tables accept only documented fields; a typo such as
-  `vb:text { margin = 1 }` crashes at runtime and LuaLS cannot catch it.
-- Manifest: `Id` must equal the folder name without `.xrnx`; `Version` is a
-  number like `1.02` (`1.0.2` is invalid); `ApiVersion` is `6.2`.
+  fire on undo/redo. Inside them never edit the song. Observe the dependent object if it has an
+  observable, else use `App.defer(fn)`. Demo: the tracks row in `src/ui.lua`.
+- ViewBuilder constructor tables accept only documented fields. A typo such as
+  `vb:text { margin = 1 }` crashes at runtime, and LuaLS cannot catch it.
+- Manifest: `Id` must equal the folder name without `.xrnx`. `Version` is a
+  number like `1.02`, and `1.0.2` is invalid. `ApiVersion` is `6.2`.
 
 ## Conventions
 
-- LuaCATS annotations (`---@param`, `---@return`, `---@class`) on every public
-  function and module table; `local` by default; modules return a table.
-- Luabind classes are written `class "Name"` (no parentheses; the LuaLS plugin
-  only recognises that form), which is why StyLua uses `call_parentheses = "None"`:
+- LuaCATS annotations (`---@param`, `---@return`, `---@class`) go on every public
+  function and module table. Everything is `local` by default, and modules return a table.
+- Luabind classes are written `class "Name"`, without parentheses, because the LuaLS plugin
+  only recognises that form. That is why StyLua uses `call_parentheses = "None"`:
   `vb:text { ... }`, `require "src.app"`.
 - Prefer `renoise.app():show_status(msg)` over modal dialogs while developing.
 - User-visible strings and menu paths live in `src/app.lua` (`App.name`,
@@ -151,11 +231,11 @@ tests/helper.lua              test helpers for tests/*_test.lua
   `class`, `oprint`, `rprint`, `objinfo`, `ripairs`, `table.create/copy/rcopy/count/find/keys/values/clear/is_empty`,
   `os.platform/currentdir/dirnames/filenames/mkdir/move`, `io.exists/stat/chmod`,
   `math.lin2db/db2lin`, `_AUTO_RELOAD_DEBUG`. `type(obj)` returns the class name for API objects
-  (`"Song"`, `"Button"`); `rawequal` compares API objects, `==` does not work on views.
+  (`"Song"`, `"Button"`). `rawequal` compares API objects, and `==` does not work on views.
 - Guides: `docs/renoise/start/*.md` (tool structure, debugging, distribution) and
   `docs/renoise/guide/*.md` (application, song, document/observables, midi, osc, sockets, sqlite).
   Online: https://renoise.github.io/xrnx/ . Links to `../API/...` in the vendored pages are not
-  vendored; use the definitions instead.
+  vendored, so use the definitions instead.
 - Example tools worth copying patterns from: https://github.com/renoise/xrnx/tree/master/tools
   (`ExampleToolGui` for every ViewBuilder control, `ExampleToolSlicedProcess` for coroutines).
 - Known gaps in the definitions (upstream README): `__eq/__lt/__le/__index` metamethods are not
@@ -164,25 +244,25 @@ tests/helper.lua              test helpers for tests/*_test.lua
 ## Renoise facts learned while building this kit
 
 - Several tools in development can be installed at once, each with its own bridge. Each bridge
-  listens on a **home port** from its tool id (`dev/home_port.lua`; `home_port()` in
-  `scripts/renoise.py` must compute the same number, `tests/home_port_test.lua` pins both).
-  `renoise.py` pings candidate ports and only uses the one whose `tool_id` matches this project;
-  the bridge refuses requests whose `tool` record names another tool. `--port N` skips the check.
+  listens on a **home port** from its tool id (`dev/home_port.lua`). `home_port()` in
+  `scripts/renoise.py` must compute the same number, and `tests/home_port_test.lua` pins both.
+  `renoise.py` pings candidate ports and only uses the one whose `tool_id` matches this project.
+  The bridge refuses requests whose `tool` record names another tool. `--port N` skips the check.
   Never "fix" a clash by uninstalling another tool.
 - A program started with `os.execute` inherits Renoise's open sockets, including every bridge's
   listening port: while it runs, a reloaded tool cannot bind its port again. Programs a tool
   launches should close inherited descriptors (or be started through the OS shell).
-- `print` goes only to Renoise's Scripting Terminal (not Log.txt, not stdout); the bridge
-  captures it, so `just eval`/`just log` is the way to read it.
+- `print` goes only to Renoise's Scripting Terminal, not to Log.txt and not to stdout. The
+  bridge captures it, so `just eval`/`just log` is the way to read it.
 - Renoise runs a tool's code, callbacks included, with the tool's folder as the current folder.
   Tools inherit the `LUA_PATH` environment variable, which replaces Lua's built-in
   `package.path`. `main.lua` puts `<bundle>/?.lua` and `<bundle>/?/init.lua` first, so
   `require "src.x"` finds `src/x.lua` and `src/x/init.lua` whatever `LUA_PATH` holds.
   `tests/module_path_test.lua` keeps the test runner's patterns the same as `main.lua`'s.
-- `renoise.app():install_tool(path)` with a *directory* nests a copy inside an existing install;
-  with a `.xrnx` zip it upgrades in place. `renoise.py` always sends a zip.
+- `renoise.app():install_tool(path)` with a *directory* nests a copy inside an existing install.
+  With a `.xrnx` zip it upgrades in place. `renoise.py` always sends a zip.
 - The OSC `/renoise/evaluate` endpoint runs in a sandbox (no `io`, `os`, `require`) and never
-  replies; it is only used to trigger `install_tool`. All feedback comes through the bridge.
+  replies. It is only used to trigger `install_tool`. All feedback comes through the bridge.
 - When a full reload fails to load, Renoise shows an error popup and keeps the old tool instance
   running. The bridge reports the load error for `src/` modules, and `just check` catches syntax
   errors before that.
@@ -190,17 +270,81 @@ tests/helper.lua              test helpers for tests/*_test.lua
   after a file changed, and *opening a dialog counts as regaining focus*. That is why
   `just reload` goes through OSC. `main.lua` leaves the global unset: the 3.5.5 release notes
   say older versions treated any non-nil value as on, `false` included.
-- A tool's custom dialog is a separate OS window; `just screenshot` captures it as its own PNG.
+- A tool's custom dialog is a separate OS window. `just screenshot` captures it as its own PNG.
 - Renoise loads tools before it has finished starting. In that phase `renoise.app().theme` and
   `renoise.app().theme_observable` raise "can not access the application theme while the
   application initializes", and the tool fails to load. `just install` and `just reload` run
   on a Renoise that is already up, so they never show it: only a fresh Renoise start does.
-  Keep `App.start` to menus, key bindings and `renoise.tool()` observables; register
+  Keep `App.start` to menus, key bindings and `renoise.tool()` observables. Register
   `renoise.app()` observables when a dialog first opens (in `App.show_dialog`).
+
+- Solo works through the mute states and is exclusive. Soloing a track leaves it on with its
+  group and the sends that it feeds, and switches every other track off. The members of a
+  soloed group read as soloed too, and un-soloing one of them leaves the rest in a new solo
+  state. To clear solo, scan the tracks again after every change until none is soloed
+  (`clear_solo` in `src/listen.lua`). One pass is not enough: it left every track flagged as
+  soloed, the next `solo_state = true` then did nothing, and tracks were measured as the
+  whole mix. Un-soloing unmutes every track, so save and restore `mute_state` yourself. The
+  master has no mute state. After soloing, check that the other tracks are really muted.
+- A soloed track still runs through the devices of its group and of the master. A soloed
+  send still carries the tracks that feed it.
+- Renoise stops its audio device before every render and starts it again after. Its whole
+  window is frozen for about 1.5 seconds each time, and no timer or canvas runs then. A tool
+  cannot animate through it. Render as little as possible: `src/listen.lua` skips tracks
+  that hold no notes in the rendered part (`pattern_track.is_empty`).
+- `Song:render` blocks before it returns, and its callback runs only on success. Its output is clipped at 0 dBFS even at 32 bit float. `os.tmpname "wav"`
+  gives a temp path that Renoise cleans up.
+- Changes made from the dev bridge or from a timer were sometimes not recorded in Renoise's
+  undo history (`can_undo()` stayed false). The cause was not found. When they were
+  recorded, one `describe_undo` plus many changes in one callback was a single undo step.
+- Device parameters are addressed by index, because EQ parameter names contain the
+  frequency. EQ 10: gain 1-10, frequency 11-20 in Hz, bandwidth 21-30 in octaves. Band 1 is a
+  low shelf and band 10 a high shelf. Digital Filter: type 3 is high-pass, and resonance
+  0.125 gives the flat 12 dB per octave response. At 0 it also dulls two octaves above the
+  cutoff. `src/devices.lua` has the curves of the other devices.
+- Walking through pattern lines from Lua is slow. Reading up to 4000 lines of each track
+  took 3.8 seconds on a song with 33 tracks, on every Listen and Apply. Skip empty pattern
+  tracks with `is_empty`, stop after a few notes, and keep the result
+  (`src/song_reader.lua`). One callback that runs for about ten seconds makes Renoise show a
+  script error, and it makes `renoise.py` give up on the bridge. `renoise.py --timeout N eval`
+  waits longer.
+- `App.guard` logs an error and raises it again, so Renoise still shows its popup. A timer
+  that fails would show one on every tick: catch the error in the timer function and stop
+  (`tick` in `src/listen.lua`, `animate` in `src/ui.lua`).
+- Reading a global that was never assigned raises an error inside Renoise. Use
+  `rawget(_G, "NAME")` in `just eval` scripts.
+- Redrawing a small canvas nine times a second costs no measurable CPU.
+- A `vb:text` grows with its text and widens the dialog, whatever `width` says. Cut long
+  texts and put the full text in the tooltip. Hidden views take no space, so a row that
+  must keep its place stays visible with empty text.
+- A text view never shrinks by itself, and a new `font` makes it grow for the text it still
+  holds. To measure a text, empty the view, set the font, set `width = 4`, then set the
+  text and read `width`. `src/ui/board.lua` sizes its blocks this way.
+- A canvas takes child views (`views = {...}`), placed with `origin`. A canvas cannot draw
+  text, so labels are `vb:text` children with `style = "custom"` and a `color`. Its
+  `mouse_handler` gets positions in the canvas's own coordinates.
+- Renoise renames a track with a default name ("Track 06") when its index changes.
+- Rendering a pattern range moves `selected_sequence_index`. A run that renders several
+  times must fix the position at its start, use it for every render and restore the user's
+  position at the end. Check must render what Listen rendered, or the two cannot be compared.
+- Renoise once crashed with a segfault in its own render code (`TAudioPlayer::CalcBuffer`).
+  A render had started right after many solo, mute and device state changes, on a song with
+  33 tracks and 28 devices switched. `src/listen.lua` therefore sets the states, waits
+  (`SETTLE_TICKS`), and only then renders. Do not remove that wait. The crash log is the end of
+  `~/.config/Renoise/V3.5.5/Log.txt`.
+- Never change the track list from a script while Renoise renders. `insert_track_at` during
+  a render crashed Renoise in its own window code (`TScopeTrackView::SendTrackString`) when
+  the render ended. A person cannot do this, because Renoise blocks its window while it
+  renders. In a test, wait until `renoise.song().rendering` is false before you edit the
+  song.
+- `renoise.app():load_song` shows a "Save changes?" prompt when the song was modified, and
+  only the user can answer it. Listen does not mark a song as modified. Apply does.
+- A `dev.set` on a popup picks an entry, which is how to test the problem and wish lists:
+  `just eval 'dev.set("problem", 2)'`. A button has no value, so call the session function.
 
 ## Git
 
-- Tags `vX.YY` must match `manifest.xml` `<Version>`; pushing one publishes a GitHub release.
+- Tags `vX.YY` must match `manifest.xml` `<Version>`. Pushing one publishes a GitHub release.
 - Commit only formatted (`just fmt`) and type-clean code. CI must be green.
 - Before tagging, quit Renoise, start it again and check that the tool loads without a
   "Scripting Tool Error".

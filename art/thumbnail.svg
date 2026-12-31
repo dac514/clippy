@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="45" viewBox="0 0 120 45">
+<rect width="120" height="45" fill="#1b1d21"/>
+<g transform="translate(5.00 5.00) scale(0.460)">
+<ellipse cx="56.0" cy="73" rx="52" ry="5.2" fill="#000" opacity="0.3"/>
+<rect x="0" y="0" width="112" height="68" rx="8" fill="#54c4a4" stroke="#2a6252" stroke-width="2"/>
+<rect x="8" y="7" width="96" height="46" rx="5" fill="#f7f0db"/>
+<path d="M 25.44 30.35 A 44.00 44.00 0 0 1 69.30 20.06" fill="none" stroke="#3c404a" stroke-width="1.6"/>
+<path d="M 69.30 20.06 A 44.00 44.00 0 0 1 86.56 30.35" fill="none" stroke="#e84e42" stroke-width="4"/>
+<line x1="25.44" y1="30.35" x2="21.96" y2="26.75" stroke="#3c404a" stroke-width="1.6"/>
+<line x1="34.44" y1="23.64" x2="32.00" y2="19.28" stroke="#3c404a" stroke-width="1.6"/>
+<line x1="44.86" y1="19.43" x2="43.59" y2="14.60" stroke="#3c404a" stroke-width="1.6"/>
+<line x1="56.00" y1="18.00" x2="56.00" y2="13.00" stroke="#3c404a" stroke-width="1.6"/>
+<line x1="67.14" y1="19.43" x2="68.41" y2="14.60" stroke="#3c404a" stroke-width="1.6"/>
+<line x1="77.56" y1="23.64" x2="80.00" y2="19.28" stroke="#e84e42" stroke-width="1.6"/>
+<line x1="86.56" y1="30.35" x2="90.04" y2="26.75" stroke="#e84e42" stroke-width="1.6"/>
+<line x1="57.83" y1="52.17" x2="64.43" y2="16.78" stroke="#96241c" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M 48.0 53 A 8 8 0 0 1 64.0 53 Z" fill="#2e6b5a"/>
+<circle cx="23.0" cy="42.0" r="7.80" fill="#1e2028"/>
+<circle cx="23.0" cy="42.0" r="6.50" fill="#fafafa"/>
+<circle cx="24.48" cy="41.75" r="3.25" fill="#1e2028"/>
+<circle cx="23.34" cy="40.62" r="1.04" fill="#fafafa"/>
+<circle cx="89.0" cy="42.0" r="7.80" fill="#1e2028"/>
+<circle cx="89.0" cy="42.0" r="6.50" fill="#fafafa"/>
+<circle cx="90.48" cy="41.75" r="3.25" fill="#1e2028"/>
+<circle cx="89.34" cy="40.62" r="1.04" fill="#fafafa"/>
+<path d="M 60.05 60.94 A 5.00 5.00 0 0 1 51.95 60.94" fill="none" stroke="#1e2028" stroke-width="2.2" stroke-linecap="round"/>
+</g>
+<text x="62.0" y="29.5" font-family="Inter, 'Noto Sans', 'DejaVu Sans', sans-serif" font-size="16.5" font-weight="800" fill="#ffffff" text-anchor="start">Clippy</text>
+</svg>

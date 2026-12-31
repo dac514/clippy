@@ -1,0 +1,732 @@
+--[[
+  The state of one working session and every action on it: read the song,
+  guess roles, listen, plan, apply, check, take back. The dialog only shows
+  this state and calls these functions, so everything here can also be driven
+  from `just eval` (the global `APP.session`).
+]]
+
+local apply = require "src.apply"
+local flow = require "src.flow"
+local rulebook = require "src.rules.mix"
+local lines = require "src.lines"
+local listen = require "src.listen"
+local master = require "src.rules.master"
+local plan_lib = require "src.plan"
+local planner = require "src.planner"
+local roles_lib = require "src.roles"
+local song_reader = require "src.song_reader"
+
+local M = {}
+
+---@class Session
+---@field info SongInfo?
+---@field guesses table<integer, RoleGuess>
+---@field chosen table<integer, string> Roles that the user set.
+---@field measurements table<integer, Measurement>? Before Apply, without Clippy's devices.
+---@field after table<integer, Measurement>? After Apply, with them.
+---@field comparisons table<integer, Comparison>
+---@field switches table<integer, table<string, boolean>>
+---@field complaints Complaint[]
+---@field boldness "gentle"|"normal"|"bold"
+---@field target string Id of a loudness target.
+---@field range "song"|"busy"|"pattern" What the next Listen renders.
+---@field listened { range: "song"|"busy"|"pattern", first: integer, last: integer, total: integer }? What the last Listen rendered, as positions in the sequence. Check renders the same.
+---@field reference Measurement?
+---@field reference_name string?
+---@field correction number
+---@field passes integer Loudness correction passes done by Check.
+---@field plan Plan?
+---@field selected integer Track index.
+---@field busy "listening"|"checking"|nil
+---@field progress { done: integer, total: integer, track: integer? }? While busy: the render that runs.
+---@field applied_signature string? `plan.signature` of the plan that is in the song.
+---@field mood Mood
+---@field speech string
+local S = {
+  guesses = {},
+  chosen = {},
+  comparisons = {},
+  switches = {},
+  complaints = {},
+  boldness = "normal",
+  target = "streaming",
+  range = "busy",
+  correction = 0,
+  passes = 0,
+  selected = 1,
+  mood = "idle",
+  speech = "",
+}
+M.state = S
+
+M.MAX_PASSES = 3
+
+---Called after every change, so that the dialog can redraw.
+---@type fun()?
+M.on_change = nil
+
+local function changed()
+  if M.on_change then
+    M.on_change()
+  end
+end
+
+---@param mood Mood
+---@param speech string
+local function say(mood, speech)
+  S.mood, S.speech = mood, speech
+end
+
+---@return renoise.Song
+local function song()
+  return assert(renoise.song(), "no song is loaded")
+end
+
+---True when the role of a track is a weak guess that the user has not confirmed.
+---@param index integer
+---@return boolean
+function M.is_asking(index)
+  local guess = S.guesses[index]
+  return S.chosen[index] == nil and guess ~= nil and guess.confidence < roles_lib.ASK_BELOW
+end
+
+---The role that Clippy gives a track by itself. A weak guess does not count:
+---the track gets the general rules ("other") until the user sets what it is.
+---@param index integer
+---@return string
+function M.automatic_role(index)
+  local guess = S.guesses[index]
+  if not guess or guess.confidence < roles_lib.ASK_BELOW then
+    return "other"
+  end
+  return guess.role
+end
+
+---The role that the plan uses for a track: what the user set, or else what
+---Clippy decided.
+---@param index integer
+---@return string
+function M.role(index)
+  return S.chosen[index] or M.automatic_role(index)
+end
+
+---The role that a weak guess points to, when there is one. The dialog shows
+---it with a question mark.
+---@param index integer
+---@return string? role
+function M.guessed(index)
+  local guess = S.guesses[index]
+  if M.is_asking(index) and guess.role ~= "other" then
+    return guess.role
+  end
+  return nil
+end
+
+---@return integer? index of the master track
+local function master_index()
+  for _, track in ipairs(S.info and S.info.tracks or {}) do
+    if track.type == "master" then
+      return track.index
+    end
+  end
+  return nil
+end
+
+---@return number
+function M.target_lufs()
+  if S.reference and not S.reference.silent then
+    return S.reference.lufs
+  end
+  return master.target(S.target).lufs
+end
+
+---Build the plan again from the current state. Does not touch the song.
+local function replan()
+  local info = assert(S.info)
+  local role_map = {}
+  for _, track in ipairs(info.tracks) do
+    role_map[track.index] = M.role(track.index)
+  end
+  S.plan = planner.build(info, {
+    roles = role_map,
+    measurements = S.measurements,
+    boldness = planner.BOLDNESS[S.boldness],
+    switches = S.switches,
+    complaints = S.complaints,
+    target_lufs = master.target(S.target).lufs,
+    correction = S.correction,
+    reference = S.reference,
+  })
+end
+
+---@return PlanSummary
+local function summary()
+  local plan = assert(S.plan)
+  local moves, tracks = plan_lib.count(plan)
+  local clipped = 0
+  local index = master_index()
+  if S.measurements and index and S.measurements[index] then
+    clipped = S.measurements[index].clipped
+  end
+  local asking
+  local unknown = 0
+  for _, track in ipairs(S.info.tracks) do
+    local guessed = M.guessed(track.index)
+    if guessed then
+      if asking then
+        asking.more = asking.more + 1
+      else
+        asking = { name = track.name, role = planner.role_label(guessed), more = 0 }
+      end
+    elseif M.is_asking(track.index) then
+      unknown = unknown + 1
+    end
+  end
+  return {
+    listened = plan.listened,
+    clipped = clipped,
+    findings = planner.findings(plan),
+    moves = moves,
+    tracks = tracks,
+    asking = asking,
+    unknown = unknown,
+    heard = S.listened
+        and lines.heard(S.listened.range, S.listened.first, S.listened.last, S.listened.total)
+      or nil,
+    notes = plan.notes,
+  }
+end
+
+---Read the song again and plan. Keeps what the user chose when the tracks
+---are the same as before.
+---@param forget boolean? true drops measurements and choices (another song).
+function M.refresh(forget)
+  -- A run that is still going belongs to the tracks as they were. Its track
+  -- numbers may point at other tracks now, so it is stopped first.
+  local interrupted = forget and S.busy ~= nil
+  if interrupted then
+    listen.cancel()
+    S.busy, S.progress = nil, nil
+  end
+  local current = song()
+  local info = song_reader.read(current, (not forget) and S.info or nil)
+  local same = S.info ~= nil and #S.info.tracks == #info.tracks
+  if forget or not same then
+    S.chosen, S.switches, S.complaints = {}, {}, {}
+    S.measurements, S.after, S.comparisons = nil, nil, {}
+    S.listened = nil
+    S.correction, S.passes = 0, 0
+    S.applied_signature = nil
+    S.reference, S.reference_name = nil, nil
+    if forget then
+      apply.reset()
+    end
+  end
+  S.info = info
+  S.guesses = roles_lib.guess_all(info, S.measurements)
+  S.selected = math.max(1, math.min(#info.tracks, S.selected))
+  replan()
+  if S.speech == "" or forget or not same then
+    if S.plan.listened then
+      say(lines.plan(summary()))
+    else
+      say(lines.hello())
+    end
+  end
+  if interrupted then
+    say(
+      lines.problem "The tracks of the song changed while I was listening, so I stopped. Let me listen again."
+    )
+  end
+  changed()
+end
+
+---@param index integer
+function M.select(index)
+  if S.info and S.info.tracks[index] then
+    S.selected = index
+    changed()
+  end
+end
+
+---@param index integer
+---@param role string
+function M.set_role(index, role)
+  if not rulebook.roles[role] then
+    return
+  end
+  S.chosen[index] = role
+  S.switches[index] = nil -- the moves of another role have other ids
+  replan()
+  say(lines.plan(summary()))
+  changed()
+end
+
+---Forget what the user set for a track, so that Clippy decides again.
+---@param index integer
+function M.reset_role(index)
+  if S.chosen[index] == nil then
+    return
+  end
+  S.chosen[index] = nil
+  S.switches[index] = nil -- the moves of another role have other ids
+  replan()
+  say(lines.plan(summary()))
+  changed()
+end
+
+---Switch one move of a track on or off.
+---@param index integer
+---@param move_id string
+---@param on boolean
+function M.switch(index, move_id, on)
+  S.switches[index] = S.switches[index] or {}
+  S.switches[index][move_id] = on
+  replan()
+  changed()
+end
+
+---@param id string Problem id.
+---@param track integer? For a problem about one track: the track.
+---@return boolean
+function M.has_complaint(id, track)
+  for _, complaint in ipairs(S.complaints) do
+    if complaint.problem == id and complaint.track == track then
+      return true
+    end
+  end
+  return false
+end
+
+---Number of moves that complaints switched on.
+---@return integer
+local function complaint_moves()
+  local n = 0
+  for _, track in ipairs(S.plan.tracks) do
+    for _, move in ipairs(track.moves) do
+      if move.kind == "complaint" and move.on then
+        n = n + 1
+      end
+    end
+  end
+  return n
+end
+
+---Tell Clippy that something sounds wrong, or take that back when it was
+---said before. A problem is about the whole mix or about one track
+---(`problem.scope`), and one about a track can be said for several tracks.
+---@param id string Problem id.
+---@param track integer? For a problem about one track: the track. Default: the selected one.
+function M.toggle_complaint(id, track)
+  local problem = rulebook.problem(id)
+  if not problem then
+    return
+  end
+  if problem.scope == "track" then
+    track = track or S.selected
+  else
+    track = nil
+  end
+  for i, complaint in ipairs(S.complaints) do
+    if complaint.problem == id and complaint.track == track then
+      table.remove(S.complaints, i)
+      replan()
+      say(lines.plan(summary()))
+      changed()
+      return
+    end
+  end
+  local before = complaint_moves()
+  S.complaints[#S.complaints + 1] = { problem = id, track = track }
+  replan()
+  say(lines.complaint(problem.label, problem.text, complaint_moves() - before))
+  changed()
+end
+
+---@param boldness "gentle"|"normal"|"bold"
+function M.set_boldness(boldness)
+  if planner.BOLDNESS[boldness] then
+    S.boldness = boldness
+    replan()
+    changed()
+  end
+end
+
+---@param id string
+function M.set_target(id)
+  S.target = master.target(id).id
+  S.correction, S.passes = 0, 0
+  replan()
+  changed()
+end
+
+---@param range "song"|"busy"|"pattern"
+function M.set_range(range)
+  S.range = range
+  changed()
+end
+
+---True when the song still has the tracks that the plan was made for. When
+---tracks were added, removed or changed in kind, the session starts over and
+---says so. A track that only got a new name is still the same track: the
+---names are read again, and the measurements, the choices and the history of
+---Apply all stay.
+---@return boolean
+local function in_sync()
+  local info = S.info
+  local now = song_reader.read(song(), info)
+  local same = info ~= nil and #info.tracks == #now.tracks
+  local renamed = false
+  if same then
+    for index, track in ipairs(assert(info).tracks) do
+      if track.type ~= now.tracks[index].type then
+        same = false
+        break
+      end
+      renamed = renamed or track.name ~= now.tracks[index].name
+    end
+  end
+  if not same then
+    M.refresh(true)
+    say(lines.problem "The tracks of the song changed, so I started over. Let me listen again.")
+    changed()
+  elseif renamed then
+    M.refresh()
+  end
+  return same
+end
+
+---The tracks that Listen renders with solo: every sequencer and group track.
+---@return integer[]
+local function listen_tracks()
+  local list = {}
+  for _, track in ipairs(S.info.tracks) do
+    if track.type == "sequencer" or track.type == "group" then
+      list[#list + 1] = track.index
+    end
+  end
+  return list
+end
+
+---Render and measure the song without Clippy's devices, then plan.
+---@return boolean started
+function M.listen()
+  if S.busy then
+    return false
+  end
+  M.refresh()
+  local index = master_index()
+  if not index then
+    return false
+  end
+  S.busy = "listening"
+  local heard = { range = S.range, first = 0, last = 0, total = 0 }
+  local started, reason, first, last = listen.start(song(), {
+    tracks = listen_tracks(),
+    master = index,
+    range = heard.range,
+    with_devices = false,
+    on_progress = function(done, total, name, track)
+      S.progress = { done = done, total = total, track = track or index }
+      say(lines.listening(done, total, name))
+      changed()
+    end,
+    on_done = function(measurements, problem)
+      S.busy, S.progress = nil, nil
+      if not measurements then
+        say(lines.problem(problem or "Listening failed."))
+        changed()
+        return
+      end
+      S.measurements = measurements
+      S.listened = heard
+      S.after, S.comparisons = nil, {}
+      S.correction, S.passes = 0, 0
+      S.guesses = roles_lib.guess_all(assert(S.info), measurements)
+      replan()
+      say(lines.plan(summary()))
+      changed()
+    end,
+  })
+  if started then
+    heard.first, heard.last = first or 1, last or 1
+    heard.total = #song().sequencer.pattern_sequence
+    if heard.range == "busy" then
+      -- Show in Renoise's sequencer which part it is.
+      pcall(function()
+        song().sequencer.selection_range = { heard.first, heard.last }
+      end)
+    end
+  else
+    S.busy, S.progress = nil, nil
+    say(lines.problem(reason or "Listening could not start."))
+  end
+  changed()
+  return started
+end
+
+---Put the plan into the song.
+---@return ApplyReport?
+function M.apply()
+  if S.busy or not S.plan or not in_sync() then
+    return nil
+  end
+  local moves = plan_lib.count(S.plan)
+  local owned = apply.count(song())
+  if moves == 0 and owned == 0 then
+    say(lines.nothing_to_apply())
+    changed()
+    return nil
+  end
+  local report = apply.apply(song(), S.plan)
+  S.applied_signature = plan_lib.signature(S.plan)
+  S.after, S.comparisons = nil, {}
+  S.info = song_reader.read(song(), S.info)
+  say(lines.applied(report))
+  changed()
+  return report
+end
+
+---Render and measure again with Clippy's devices, and compare. On the
+---master the limiter boost is corrected until the loudness is on target,
+---over at most `MAX_PASSES` passes.
+---@return boolean started
+function M.check()
+  if S.busy or not in_sync() then
+    return false
+  end
+  if not S.measurements then
+    say(lines.problem "Let me listen first, so that I have something to compare with.")
+    changed()
+    return false
+  end
+  local index = master_index()
+  if not index then
+    return false
+  end
+  S.busy = "checking"
+  -- The check renders what Listen rendered, so that the two can be compared.
+  local heard = S.listened
+  local started, reason = listen.start(song(), {
+    tracks = listen_tracks(),
+    master = index,
+    range = heard and heard.range or S.range,
+    first = heard and heard.first or nil,
+    last = heard and heard.last or nil,
+    with_devices = true,
+    on_progress = function(done, total, name, track)
+      S.progress = { done = done, total = total, track = track or index }
+      say(lines.listening(done, total, name))
+      changed()
+    end,
+    on_done = function(after, problem)
+      S.busy, S.progress = nil, nil
+      if not after then
+        say(lines.problem(problem or "The check failed."))
+        changed()
+        return
+      end
+      S.after = after
+      S.comparisons = {}
+      local report = {}
+      for _, track_plan in ipairs(S.plan.tracks) do
+        local a, b = S.measurements[track_plan.track], after[track_plan.track]
+        if a and b and not a.silent then
+          local comparison = plan_lib.compare(a, b, track_plan)
+          S.comparisons[track_plan.track] = comparison
+          for _, entry in ipairs(comparison.moves) do
+            report[#report + 1] = ("%s, %s: planned %s, measured %s."):format(
+              track_plan.name,
+              plan_lib.hz(entry.move.freq),
+              plan_lib.db(entry.planned),
+              plan_lib.db(entry.measured)
+            )
+          end
+        end
+      end
+      local m = after[index]
+      local target = M.target_lufs()
+      local error_db = target - m.lufs
+      local master_plan = plan_lib.find(S.plan, index)
+      local limited = false
+      for _, move in ipairs(master_plan and plan_lib.active(master_plan) or {}) do
+        if move.id == "loudness" then
+          limited = true
+        end
+      end
+      local adjusting = limited
+        and not m.silent
+        and math.abs(error_db) > 0.5
+        and S.passes < M.MAX_PASSES
+      local stuck = false
+      if adjusting then
+        S.passes = S.passes + 1
+        S.correction = S.correction + error_db
+        replan()
+        -- The limiter and the trim have limits. When the new plan asks for
+        -- the same devices as the last one, another pass would change nothing.
+        if plan_lib.signature(S.plan) == S.applied_signature then
+          adjusting, stuck = false, true
+        end
+      end
+      say(lines.checked {
+        lufs = m.lufs,
+        peak = m.peak_db,
+        clipped = m.clipped,
+        target = target,
+        ceiling = master.CEILING_DB,
+        lines = report,
+        adjusting = adjusting,
+        stuck = stuck,
+      })
+      changed()
+      if adjusting then
+        apply.apply(song(), S.plan)
+        S.applied_signature = plan_lib.signature(S.plan)
+        -- The correction is one logical step with the Apply before it.
+        table.remove(apply.history)
+        M.check()
+      end
+    end,
+  })
+  if not started then
+    S.busy, S.progress = nil, nil
+    say(lines.problem(reason or "The check could not start."))
+  end
+  changed()
+  return started
+end
+
+---Undo the last Apply.
+function M.take_back()
+  if S.busy then
+    return
+  end
+  local done, reason = apply.take_back(song())
+  if done then
+    S.after, S.comparisons = nil, {}
+    S.applied_signature = nil
+    S.info = song_reader.read(song(), S.info)
+    say(lines.taken_back())
+  else
+    say(lines.problem(reason or "There is nothing to take back."))
+  end
+  changed()
+end
+
+---Remove every device of Clippy from the song. Take it back undoes this.
+function M.remove_all()
+  if S.busy then
+    return
+  end
+  local removed = apply.remove_all(song())
+  S.after, S.comparisons = nil, {}
+  S.applied_signature = nil
+  S.info = song_reader.read(song(), S.info)
+  say(lines.removed(removed))
+  changed()
+end
+
+---Bypass Clippy's devices, or switch them on again.
+function M.toggle_bypass()
+  if S.busy then
+    return
+  end
+  local count, bypassed = apply.count(song())
+  if count == 0 then
+    say(lines.problem "I have no devices in this song yet.")
+  else
+    local bypass = bypassed < count
+    apply.set_bypass(song(), bypass)
+    say(lines.bypass(bypass))
+  end
+  S.info = song_reader.read(song(), S.info)
+  changed()
+end
+
+---What the header and the buttons of the dialog depend on (src/flow.lua).
+---@return FlowState
+function M.flow()
+  local count, bypassed = 0, 0
+  if renoise.song() then
+    count, bypassed = apply.count(song())
+  end
+  local moves = S.plan and plan_lib.count(S.plan) or 0
+  local signature = S.plan and plan_lib.signature(S.plan) or ""
+  local pending
+  if S.applied_signature then
+    pending = signature ~= S.applied_signature
+  else
+    -- Nothing was applied in this session. Devices from an earlier session
+    -- are brought up to date by the next Apply.
+    pending = moves > 0 or count > 0
+  end
+  return {
+    busy = S.busy,
+    listened = S.measurements ~= nil,
+    moves = moves,
+    in_song = count,
+    pending = pending,
+    checked = S.after ~= nil,
+    history = #apply.history,
+    bypassed = count > 0 and bypassed == count,
+  }
+end
+
+---@return Stage
+function M.stage()
+  return flow.stage(M.flow())
+end
+
+---Use a WAV file as the reference track.
+---@param path string
+---@param name string? Shown in the dialog. Default: the file name.
+function M.set_reference_file(path, name)
+  name = name or path:match "([^/\\]+)$" or path
+  listen.measure_file(path, function(m, problem)
+    if not m then
+      say(lines.problem("I could not read the reference: " .. tostring(problem)))
+    elseif m.silent then
+      say(lines.problem "The reference is silent.")
+    else
+      S.reference, S.reference_name = m, name
+      S.correction, S.passes = 0, 0
+      replan()
+      say(lines.reference(name, m.lufs))
+    end
+    changed()
+  end)
+end
+
+---Use the selected sample as the reference track.
+function M.set_reference_sample()
+  local sample = song().selected_sample
+  if not sample or not sample.sample_buffer.has_sample_data then
+    say(lines.problem "Select a sample that holds the reference track first.")
+    changed()
+    return
+  end
+  local path = os.tmpname "wav"
+  if not sample.sample_buffer:save_as(path, "wav") then
+    say(lines.problem "The sample could not be exported.")
+    changed()
+    return
+  end
+  local name = sample.name ~= "" and sample.name or "the selected sample"
+  M.set_reference_file(path, name)
+end
+
+function M.clear_reference()
+  S.reference, S.reference_name = nil, nil
+  S.correction, S.passes = 0, 0
+  replan()
+  say(lines.plan(summary()))
+  changed()
+end
+
+---Stop a running Listen or Check.
+function M.cancel()
+  listen.cancel()
+end
+
+return M

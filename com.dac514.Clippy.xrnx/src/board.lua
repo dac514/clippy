@@ -1,0 +1,270 @@
+--[[
+  The plan as a picture. Pure: no `renoise.*`.
+
+  The board has one row for each track. A row shows the track's chain of
+  devices as blocks, in the order of the signal: the user's own devices, then
+  the devices that Clippy adds, keeps or removes, then the sends at the end.
+  `src/ui/board.lua` draws the rows.
+]]
+
+local devices = require "src.devices"
+local plan_lib = require "src.plan"
+
+local M = {}
+
+---@class BoardBlock
+---@field kind "yours"|"add"|"keep"|"remove"
+---@field key string? Clippy's device key ("hp", "eq", ...). It picks the block's picture.
+---@field title string
+---@field detail string What the device does. Empty for a block of one line.
+---@field short string? The same in a few characters, for a crowded row.
+---@field moves Move[]? The moves that the device carries out.
+---@field off boolean? The device is in the song and switched off.
+
+---@class BoardRow
+---@field track integer Track index.
+---@field name string
+---@field type "sequencer"|"group"|"send"|"master"
+---@field role string Role id.
+---@field depth integer
+---@field to string Where the track's signal goes.
+---@field blocks BoardBlock[]
+---@field mine integer Clippy's devices on the track after Apply.
+---@field pending integer Blocks that Apply would add or remove.
+
+---@param n integer
+---@param one string
+---@param many string
+---@return string
+local function count(n, one, many)
+  return ("%d %s"):format(n, n == 1 and one or many)
+end
+
+---The second line of one of Clippy's blocks: what the device does.
+---@param spec DeviceSpec
+---@return string long What it does, with the numbers.
+---@return string short The same in a few characters, for a crowded row.
+function M.detail(spec)
+  local first = spec.moves[1]
+  if spec.key == "hp" then
+    local freq = 0
+    for _, move in ipairs(spec.moves) do
+      freq = math.max(freq, move.freq or 0)
+    end
+    return "cut everything below " .. plan_lib.hz(freq), "below " .. plan_lib.hz(freq)
+  elseif spec.key == "eq" then
+    local cuts, boosts = 0, 0
+    for _, move in ipairs(spec.moves) do
+      if (move.gain or 0) < 0 then
+        cuts = cuts + 1
+      else
+        boosts = boosts + 1
+      end
+    end
+    local parts = {}
+    if cuts > 0 then
+      parts[#parts + 1] = count(cuts, "cut", "cuts")
+    end
+    if boosts > 0 then
+      parts[#parts + 1] = count(boosts, "boost", "boosts")
+    end
+    local short = table.concat(parts, ", ")
+    if cuts + boosts == 1 then
+      short = (cuts == 1 and "cut " or "boost ") .. plan_lib.hz(first.freq)
+    end
+    if cuts + boosts > 2 then
+      return short, short
+    end
+    local briefs = {}
+    for i, move in ipairs(spec.moves) do
+      briefs[i] = plan_lib.brief(move)
+    end
+    return table.concat(briefs, ", "), short
+  elseif spec.key == "comp" then
+    local short = ("%g:1"):format(first.ratio or 4)
+    if first.threshold_db then
+      return ("ratio %s, above %.0f dB"):format(short, first.threshold_db), short
+    end
+    return "ratio " .. short, short
+  elseif spec.key == "dc" then
+    return "remove the DC offset", "no offset"
+  elseif spec.key == "mono" then
+    return "make it mono", "mono"
+  elseif spec.key == "room" then
+    local short = ("%.0f dB"):format(first.wet_db or -18)
+    return "a small room at " .. short, short
+  elseif spec.key == "trim" then
+    local gain = first.gain_db or 0
+    local short = plan_lib.db(gain)
+    return ("%s the level, %s"):format(gain < 0 and "lower" or "raise", short), short
+  elseif spec.key == "max" then
+    local boost, ceiling = first.boost_db or 0, first.ceiling_db or 0
+    if boost < 0.05 then
+      return ("keep the peaks under %.1f dB"):format(ceiling), ("peaks %.1f dB"):format(ceiling)
+    end
+    local short = plan_lib.db(boost)
+    return ("%s louder, peaks at %.1f dB"):format(short, ceiling), short .. " louder"
+  end
+  return "", ""
+end
+
+---The device key for each name that Clippy gives its devices.
+---@type table<string, string>
+local KEYS = {
+  ["DC filter"] = "dc",
+  ["High-pass"] = "hp",
+  EQ = "eq",
+  Compressor = "comp",
+  Mono = "mono",
+  Room = "room",
+  Trim = "trim",
+  Limiter = "max",
+}
+
+---@param device SongDevice
+---@return boolean
+local function is_send(device)
+  return device.name:sub(1, 1) == "#" and device.name:find("Send", 1, true) ~= nil
+end
+
+---One block for a run of the user's own devices.
+---@param list SongDevice[]
+---@return BoardBlock?
+local function yours(list)
+  if #list == 0 then
+    return nil
+  end
+  local names = {}
+  for i, device in ipairs(list) do
+    names[i] = device.display_name
+  end
+  local title = names[1]
+  if #list == 2 and #names[1] + #names[2] <= 20 then
+    title = names[1] .. ", " .. names[2]
+  elseif #list > 1 then
+    title = ("%d devices"):format(#list)
+  end
+  return { kind = "yours", title = title, detail = "" }
+end
+
+---The blocks of one track, as the chain will be after Apply. Without a plan
+---they show the chain as it is now.
+---@param track SongTrack
+---@param track_plan TrackPlan?
+---@return BoardBlock[]
+function M.blocks(track, track_plan)
+  local specs = track_plan and devices.build(track_plan) or {}
+  local wanted = {} ---@type table<string, boolean>
+  for _, spec in ipairs(specs) do
+    wanted[spec.name] = true
+  end
+  -- The user's devices. Sends at the very end stay behind Clippy's devices.
+  local head, tail = {}, {} ---@type SongDevice[], SongDevice[]
+  local present = {} ---@type table<string, SongDevice>
+  local removed = {} ---@type SongDevice[]
+  local owned = {} ---@type SongDevice[]
+  for _, device in ipairs(track.devices) do
+    if device.owned then
+      present[device.display_name] = device
+      if not wanted[device.display_name] then
+        removed[#removed + 1] = device
+      end
+      owned[#owned + 1] = device
+    elseif is_send(device) then
+      tail[#tail + 1] = device
+    else
+      -- A send in the middle of the chain is not at the end.
+      for _, send in ipairs(tail) do
+        head[#head + 1] = send
+      end
+      tail = {}
+      head[#head + 1] = device
+    end
+  end
+
+  local blocks = {} ---@type BoardBlock[]
+  blocks[#blocks + 1] = yours(head)
+  if not track_plan then
+    for _, device in ipairs(owned) do
+      local title = device.display_name:sub(#devices.MARK + 1)
+      blocks[#blocks + 1] =
+        { kind = "keep", key = KEYS[title], title = title, detail = "", off = not device.active }
+    end
+    blocks[#blocks + 1] = yours(tail)
+    return blocks
+  end
+  for _, spec in ipairs(specs) do
+    local device = present[spec.name]
+    local long, short = M.detail(spec)
+    blocks[#blocks + 1] = {
+      kind = device and "keep" or "add",
+      key = spec.key,
+      title = spec.name:sub(#devices.MARK + 1),
+      detail = long,
+      short = short,
+      moves = spec.moves,
+      off = device ~= nil and not device.active,
+    }
+  end
+  for _, device in ipairs(removed) do
+    blocks[#blocks + 1] = {
+      kind = "remove",
+      title = device.display_name:sub(#devices.MARK + 1),
+      detail = "goes away",
+    }
+  end
+  blocks[#blocks + 1] = yours(tail)
+  return blocks
+end
+
+---The rows of the board, in the order of the signal: the tracks and groups
+---as they are in the song, then the sends, then the master.
+---@param info SongInfo
+---@param plan Plan?
+---@param role_of (fun(index: integer): string)? Default: the role in the plan.
+---@return BoardRow[]
+function M.rows(info, plan, role_of)
+  local ordered = {} ---@type SongTrack[]
+  for _, wanted_type in ipairs { "tracks", "send", "master" } do
+    for _, track in ipairs(info.tracks) do
+      local is_track = track.type == "sequencer" or track.type == "group"
+      if (wanted_type == "tracks" and is_track) or track.type == wanted_type then
+        ordered[#ordered + 1] = track
+      end
+    end
+  end
+  local rows = {} ---@type BoardRow[]
+  for _, track in ipairs(ordered) do
+    local track_plan = plan and plan_lib.find(plan, track.index)
+    local to = "Master"
+    if track.type == "master" then
+      to = "Out"
+    elseif track.parent and info.tracks[track.parent] then
+      to = info.tracks[track.parent].name
+    end
+    ---@type BoardRow
+    local row = {
+      track = track.index,
+      name = track.name,
+      type = track.type,
+      role = role_of and role_of(track.index) or (track_plan and track_plan.role) or "other",
+      depth = track.depth,
+      to = to,
+      blocks = M.blocks(track, track_plan),
+      mine = 0,
+      pending = 0,
+    }
+    for _, block in ipairs(row.blocks) do
+      if block.kind == "add" or block.kind == "keep" then
+        row.mine = row.mine + 1
+      end
+      if block.kind == "add" or block.kind == "remove" then
+        row.pending = row.pending + 1
+      end
+    end
+    rows[#rows + 1] = row
+  end
+  return rows
+end
+
+return M
