@@ -33,7 +33,7 @@ The dialog shows three steps, and one orange button is always the next thing to 
 3. **Check.** Clippy listens again and compares. On the master it sets the level until the
    loudness is on target.
 
-![The spectrum of a kick, with the planned cut on its ringing peak](docs/images/track.png)
+![After Check: the user changed the EQ on the snare, and dots show which problem each change is for](docs/images/track.png)
 
 Clippy also takes orders. Tell it that the mix is muddy and it adds the usual cuts. Tell it
 that the kick needs more attack and it adds that boost. Matters of taste are yours, so it
