@@ -177,6 +177,12 @@ do
     "yours:Delay | keep:High-pass | keep:EQ | yours:#Send",
     "blocks: devices in the song are kept"
   )
+  local behind = track(1, "Kick", { devices = { dev "#Send", mine[1], mine[2], dev "Gainer" } })
+  t.eq(
+    shape(board.blocks(behind, tp { cut, highpass })),
+    "yours:#Send | keep:High-pass | keep:EQ | yours:Gainer",
+    "blocks: what the user put behind Clippy's devices is drawn there"
+  )
   t.eq(blocks[2].off, false, "blocks: a device that is on")
   t.eq(blocks[3].off, true, "blocks: a device that is switched off")
 

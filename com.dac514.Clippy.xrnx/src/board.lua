@@ -154,26 +154,32 @@ function M.blocks(track, track_plan, written)
   for _, spec in ipairs(specs) do
     wanted[spec.name] = true
   end
-  -- The user's devices. Sends at the very end stay behind Clippy's devices.
+  -- The user's devices. Sends at the very end stay behind Clippy's devices, and so
+  -- does everything that the user put behind them.
   local head, tail = {}, {} ---@type SongDevice[], SongDevice[]
   local present = {} ---@type table<string, SongDevice>
   local removed = {} ---@type SongDevice[]
   local owned = {} ---@type SongDevice[]
+  local function not_at_the_end()
+    for _, send in ipairs(tail) do
+      head[#head + 1] = send
+    end
+    tail = {}
+  end
   for _, device in ipairs(track.devices) do
     if device.owned then
+      if #owned == 0 then
+        not_at_the_end()
+      end
       present[device.display_name] = device
       if not wanted[device.display_name] then
         removed[#removed + 1] = device
       end
       owned[#owned + 1] = device
-    elseif is_send(device) then
+    elseif is_send(device) or #owned > 0 then
       tail[#tail + 1] = device
     else
-      -- A send in the middle of the chain is not at the end.
-      for _, send in ipairs(tail) do
-        head[#head + 1] = send
-      end
-      tail = {}
+      not_at_the_end() -- a send in the middle of the chain
       head[#head + 1] = device
     end
   end
