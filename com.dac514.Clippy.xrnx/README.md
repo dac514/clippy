@@ -30,7 +30,8 @@ thing to do.
 After Apply you also have these buttons:
 
 - **Hear it without Clippy** switches all of its devices off, so that you can compare by
-  ear. The same button switches them on again.
+  ear. The same button switches them on again. The button with the same name next to the
+  track name does this for the selected track only.
 - **Take it back** puts its devices back as they were before the last Apply.
 - **Listen again** measures the song again, for example after you changed it.
 
@@ -40,8 +41,10 @@ Each row is one track. The signal runs from left to right, through the blocks, t
 at the end of the row. That name is the group or the master that the track feeds.
 
 - A grey block is one or more of your own devices. Clippy leaves them alone.
-- An orange block with a dashed edge is a device that Apply will add.
-- A solid orange block is one of Clippy's devices that is in the song.
+- An orange block with a dashed edge is not in your song yet. It is a new device, or a
+  device that gets other settings. Press the orange button to apply it.
+- A solid orange block is one of Clippy's devices that is in the song, up to date.
+- An orange block with a grey picture holds settings that you changed in Renoise.
 - A red block with a cross is one of its devices that the next Apply removes.
 
 The small picture in a block shows what the device does. The EQ and the high-pass show
@@ -50,6 +53,34 @@ their real curve.
 When a track gets many devices, its blocks get smaller so that all of them fit. First the
 second line gets shorter, then it goes, and in the end only the pictures stay. Click the
 track to read the full list under the plan.
+
+### Hear one track
+
+Point at a row, and an **S** shows at its end. Click it to solo the track. The S turns blue,
+and another click ends the solo. The tracks that you muted are still muted afterwards. The
+Space key starts and stops the song while the dialog has the focus.
+
+## Your own changes to Clippy's devices
+
+Clippy's devices are normal Renoise devices, so change them as you like. Clippy notices it
+and keeps what you did.
+
+- **You change a setting.** Your value replaces Clippy's in the plan. The spectrum shows
+  your EQ, and Clippy's proposal stays as a thin dashed line.
+- **You use a free band of a Clippy EQ.** It shows up in the list of changes as "Yours".
+- **You delete a device.** Its changes are unticked, and Clippy does not put it back.
+
+The next Apply writes only what is new. Your settings stay, also when you change the
+strength or pick another problem. When you set the limiter yourself, **Check the result**
+measures the loudness and leaves the limiter alone.
+
+The round arrow next to a change goes back to what Clippy proposed. Like every change of
+the plan, it reaches the song when you press the orange button.
+
+Clippy stores these choices in the song file when you save the song. After you reopen it,
+Clippy still knows what is yours. It has to listen again, because it does not store the
+measurements. In a song from Clippy 1.00 there are no such notes, so all of Clippy's devices
+in it count as yours.
 
 ## Faults, wishes and what you hear
 
@@ -62,8 +93,10 @@ track to read the full list under the plan.
   frequency, because boosting it would only add hiss.
 - When the **whole mix** still sounds wrong, pick a problem next to **Something sounds
   wrong in the mix?**, such as Muddy, Boxy, Harsh or Vocals buried. Clippy adds the usual
-  fixes to the plan, on every track that they fit. A tick marks a problem that you picked.
-  Pick it again to take it out.
+  fixes to the plan, on every track that they fit. Each problem that you picked has a
+  colour. Its name shows next to the list, and a dot in the same colour marks every block
+  and every change that it is behind. Click the name to go through the tracks that it
+  changed. Pick the problem again in the list to take it out.
 - When **one track** is the problem, click the track. **Add to this track...** also holds
   "This track is lost in the mix" and "This track is too bright".
 
@@ -71,11 +104,12 @@ track to read the full list under the plan.
 
 The rules depend on what a track is: a kick, a bass, a vocal and so on. Clippy reads this
 from the track name, then from the names of the instruments and samples that the track
-plays. When the names give no hint, the track gets the general rules.
+plays. When the names give no hint, the track gets the general rules. There are only a few
+of those, so such a track often has nothing in the plan.
 
-Sometimes the spectrum suggests what a track is. The plan then shows a guess with a question
-mark, such as **Bass?**. A guess changes nothing until you confirm it. Click the track and
-set what it is.
+The plan marks these tracks with a yellow question mark. Sometimes the spectrum suggests what
+a track is, and the mark holds a guess, such as **Bass?**. A guess changes nothing until you
+confirm it. Click the track and set what it is.
 
 The first entry of that list is Clippy's own choice, marked **(automatic)**. Pick it to
 undo your choice.
@@ -105,10 +139,13 @@ The **Settings** button at the bottom opens them.
 
 - It inserts native devices only: EQ 10, Digital Filter, Bus Compressor, Stereo Expander,
   Reverb, DC Offset, Gainer and Maximizer.
-- Its devices have names that start with **Clippy**, for example "Clippy EQ".
+- Its devices have names that start with **Clippy**, for example "Clippy EQ". When you
+  rename one or make a copy of it, that device is yours.
 - It never changes or deletes your own devices. It adds its devices at the end of a chain,
   before any send device at the end.
-- A second Apply updates its devices. It does not add copies.
+- A second Apply updates its devices. It does not add copies. It leaves alone what you
+  changed, what you automated and what you switched off.
+- When you save the song, it stores a few kilobytes of notes in the song file.
 - **Take it back** uses Clippy's own record of its devices, and puts each one back in its
   place in the chain. It does not depend on Renoise's undo history.
 - When Clippy finds its devices in a song that you open later, it offers **Remove my

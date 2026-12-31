@@ -106,7 +106,10 @@ docs/renoise/                 vendored xrnx guide pages (start/, guide/)
 <Id>.xrnx/src/app.lua         App.start/stop, App.reg (menu/key/notifier/timer), App.register_dialog, App.guard, App.defer
 <Id>.xrnx/src/session.lua     the state and every action (listen, apply, check, take back); `APP.session`
 <Id>.xrnx/src/ui.lua          ViewBuilder dialog; returns (vb, root). src/ui/: the mascot, board and curve canvases
-<Id>.xrnx/src/song_reader.lua, listen.lua, apply.lua   the other modules that touch `renoise.*`
+<Id>.xrnx/src/song_reader.lua, listen.lua, solo.lua, apply.lua   the other modules that touch `renoise.*`
+<Id>.xrnx/src/hand.lua        pure: what the user changed in Clippy's devices, as edits for the planner
+<Id>.xrnx/src/notes.lua, json.lua   pure: what Clippy stores in the song file
+<Id>.xrnx/Icons/              icons of the dialog, drawn by `python3 art/make_art.py icons`
 <Id>.xrnx/src/rules/          pure: mix.lua (the mixing rule book as data), master.lua (loudness rules)
 <Id>.xrnx/src/dsp/            pure: wav.lua, fft.lua, measure.lua, biquad.lua, match.lua
 <Id>.xrnx/src/planner.lua, plan.lua, devices.lua, roles.lua   pure: from rules to a plan
@@ -128,19 +131,37 @@ modules. These rules hold the design together:
 - **Faults are measured, wishes are picked.** A fault move is on when a measurement proves
   it. A wish move is off until the user picks it. A complaint switches on the rules that the
   rule book lists for that problem. Without measurements the dialog shows no plan.
-- **A weak guess does not act.** Sometimes only the spectrum hints at what a track is. The
-  dialog then shows the guess with a question mark. The track gets the general rules until
-  the user sets its role (`session.role`, `session.guessed`).
-- **Ownership.** Clippy inserts and edits only devices whose display name starts with
-  `Clippy ` (`devices.MARK`). It never touches other devices. A second Apply updates in place.
+- **A weak guess does not act.** Sometimes only the spectrum hints at what a track is, or
+  nothing does. The plan then shows a yellow question mark, with the guess when there is one.
+  The track gets the general rules until the user sets its role. The message and the marks
+  both come from `roles.unsure`, so they always agree.
+- **Ownership.** Clippy inserts and edits only devices with one of its own names, such as
+  `Clippy EQ` (`devices.KEYS`), and only the first one with that name on a track. Every other
+  device is the user's, copies of Clippy's included.
+- **The song is the truth.** A block is solid only when the song holds what the plan asks for
+  (`devices.same`). `flow` gets `pending` from the blocks. Never compare a plan with an
+  earlier plan to find out whether the song is up to date.
+- **The user's hand wins.** `session.sync` compares the song with the record of what Clippy
+  wrote (`S.written`) and turns every difference into an edit (`S.edits`, `src/hand.lua`). The
+  planner puts edits into the plan as moves with `hand = true` and keeps its own idea in
+  `move.proposal`. Strength, limits, corrections and rules about the whole plan skip such
+  moves. Apply writes only parameters that differ. Call `M.sync()` first in every new action
+  that reads or changes the song.
+- **Notes in the song file** are plain data from a file that anyone may have made. Read them
+  only through `src/notes.lua`, which checks every field. Never load them as Lua code. A new
+  field needs a check there and a case in `tests/notes_test.lua`.
 - **Take it back** restores the tool's own record of its devices, each at the place in the
   chain that it had. It must not depend on Renoise's undo history.
 - **The tool stands alone.** Nothing that the user sees names an outside source for the
   rules. `src/rules/mix.lua` is the mixing rule book and `src/rules/master.lua` holds the
   loudness rules. Where a rule's number is this tool's own reading, a comment says so.
 - **The next step is always clear.** `src/flow.lua` turns the session state into a stage,
-  the steps of the header, a main action and at most three others. The dialog offers nothing
-  else as a button. New actions go there, with a test.
+  the steps of the header, a main action and at most three others. New actions on the whole
+  song go there, with a test. Only actions on one track sit elsewhere: the S on its row, the
+  comparison next to its name, and the round arrow next to a change.
+- **One meaning for each sign.** Dashed is not in the song yet. Grey is the user's. Yellow is
+  a question. Blue is what can be heard now. The colours of the problems
+  (`PROBLEM_COLORS` in `src/ui.lua`) stay clear of these. Their light blue comes last.
 - **The plan is a picture.** `src/board.lua` turns the song and the plan into rows of
   blocks, and `src/ui/board.lua` draws them on one canvas with text views on top. Lists
   that used to be rows of buttons (problems, wishes) are popups.
@@ -282,10 +303,13 @@ modules. These rules hold the design together:
   group and the sends that it feeds, and switches every other track off. The members of a
   soloed group read as soloed too, and un-soloing one of them leaves the rest in a new solo
   state. To clear solo, scan the tracks again after every change until none is soloed
-  (`clear_solo` in `src/listen.lua`). One pass is not enough: it left every track flagged as
+  (`clear` in `src/solo.lua`). One pass is not enough: it left every track flagged as
   soloed, the next `solo_state = true` then did nothing, and tracks were measured as the
   whole mix. Un-soloing unmutes every track, so save and restore `mute_state` yourself. The
   master has no mute state. After soloing, check that the other tracks are really muted.
+- Renoise reports a solo for more tracks than the one that was picked: the group and the sends
+  of a soloed track, the members of a soloed group, and the tracks that feed a soloed send.
+  `solo.chosen` works out which one the user meant.
 - A soloed track still runs through the devices of its group and of the master. A soloed
   send still carries the tracks that feed it.
 - Renoise stops its audio device before every render and starts it again after. Its whole
@@ -297,6 +321,16 @@ modules. These rules hold the design together:
 - Changes made from the dev bridge or from a timer were sometimes not recorded in Renoise's
   undo history (`can_undo()` stayed false). The cause was not found. When they were
   recorded, one `describe_undo` plus many changes in one callback was a single undo step.
+- With a real click in the dialog, an Apply is one undo step. To test that, send a mouse event
+  to the dialog's window. Ctrl+Z then puts all devices back at once, and `hand.was_undone`
+  tells it apart from a deletion.
+- A custom dialog without a key handler swallows the keys. A handler that returns the key
+  passes it on, so Space plays the song. Then the handler must close the dialog on `esc`.
+- `renoise.song().tool_data` holds one text for each tool and is saved with the song. Clippy
+  writes it in `app_will_save_document_observable`.
+- Lua's `assert` returns all of its arguments. A helper that ends in `return assert(x, "text")`
+  passes the text on as an extra argument to a call such as `f(helper())`.
+- Reading a parameter takes about 1.4 microseconds.
 - Device parameters are addressed by index, because EQ parameter names contain the
   frequency. EQ 10: gain 1-10, frequency 11-20 in Hz, bandwidth 21-30 in octaves. Band 1 is a
   low shelf and band 10 a high shelf. Digital Filter: type 3 is high-pass, and resonance
@@ -320,6 +354,10 @@ modules. These rules hold the design together:
 - A text view never shrinks by itself, and a new `font` makes it grow for the text it still
   holds. To measure a text, empty the view, set the font, set `width = 4`, then set the
   text and read `width`. `src/ui/board.lua` sizes its blocks this way.
+- `vb:horizontal_aligner` ignored its `width` in a test. To put a view at the right edge, use a
+  `vb:stack` with `autosize = false` and an `origin` (the row with the track name).
+- A `vb:bitmap` with a notifier is a button without a frame. With `mode = "body_color"` it
+  takes the colour of the theme's text. Icons are white PNG files, with an `@4x` version.
 - A canvas takes child views (`views = {...}`), placed with `origin`. A canvas cannot draw
   text, so labels are `vb:text` children with `style = "custom"` and a `color`. Its
   `mouse_handler` gets positions in the canvas's own coordinates.

@@ -43,6 +43,9 @@ What it puts into your song are plain Renoise devices, such as EQ 10 and Maximiz
 names that start with "Clippy". It never touches your own devices, and **Take it back**
 removes its own.
 
+You stay in charge of the mix. Change or delete any of its devices in Renoise, and Clippy
+takes that into the plan and keeps it. One click brings its own proposal back.
+
 The user guide is in [`com.dac514.Clippy.xrnx/README.md`](com.dac514.Clippy.xrnx/README.md).
 
 ## Install
@@ -69,7 +72,7 @@ to start:
 
 ## How it is built
 
-Clippy works in seven steps, and each step has its own module in
+Clippy works in eight steps, and each step has its own module in
 `com.dac514.Clippy.xrnx/src/`.
 
 | Step | Module | What it does |
@@ -80,6 +83,7 @@ Clippy works in seven steps, and each step has its own module in
 | Plan | `planner.lua`, `rules/` | Turns rules and measurements into a plan, which is plain data. |
 | Show | `ui.lua`, `board.lua`, `flow.lua` | Draws the dialog: the steps, the mascot, the plan and the spectrum. |
 | Apply | `apply.lua`, `devices.lua` | Turns the plan into native devices, and takes them back. |
+| Follow | `hand.lua`, `notes.lua` | Takes the user's own changes into the plan, and remembers them in the song file. |
 | Check | `session.lua` | Renders again, compares, and sets the level to the target. |
 
 Only a few modules touch Renoise. The rest is plain Lua with unit tests, so the audio maths

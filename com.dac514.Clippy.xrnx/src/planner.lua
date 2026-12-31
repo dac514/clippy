@@ -278,10 +278,12 @@ local function force_rule(track, rule, section, m, problem)
   end
   move.kind = "complaint"
   blame(move, problem.id)
-  move.note = move.note
-      and move.note:find "^You said"
-      and ('%s You said "%s".'):format(move.note, problem.label)
-    or ('You said "%s".'):format(problem.label)
+  local said = {}
+  for i, id in ipairs(move.problems) do
+    local known = rulebook.problem(id)
+    said[i] = ('"%s"'):format(known and known.label or id)
+  end
+  move.note = ("You said %s."):format(table.concat(said, " and "))
   if not move.disabled then
     move.on = true
   end
